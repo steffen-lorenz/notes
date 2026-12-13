@@ -93,3 +93,16 @@ Danach gewinnt der letzte Schreiber. Bei Wiederverbindung wird der Workspace kom
 
 Die Function läuft mit dem Token des angemeldeten Nutzers; RLS prüft also auch hier die Workspace-Mitgliedschaft.
 Der OpenRouter-Key liegt nur in Supabase, nie in der App.
+
+## Bilder an Einträgen
+
+Im Editor erscheint beim Antippen eines Eintrags ein Kamera-Symbol: Foto aufnehmen oder aus der Galerie wählen.
+Das Bild wird auf 1280 px verkleinert und im privaten Storage-Bucket `item-images` abgelegt
+(`<workspace_id>/<item_id>/<zufall>.jpg`); nur Mitglieder des Workspaces können es sehen.
+Ein Tipp auf das Vorschaubild öffnet es groß, dort lässt es sich ersetzen oder entfernen.
+
+Bilder offener Einträge werden vorab auf jedes Gerät geladen und in IndexedDB gespeichert, damit sie im Laden
+auch ohne Empfang angezeigt werden. Wird ein Eintrag gelöscht, wird das Bild mit gelöscht.
+
+Einrichten: im SQL-Editor `supabase/migrations/20261215000000_item_images.sql` ausführen
+(legt die Spalte `image_path`, den Bucket und die Zugriffsregeln an).

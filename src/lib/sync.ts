@@ -6,6 +6,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { get, set } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
+import { deleteImageFiles } from './images'
 import { normalizeKey } from './normalize'
 import { supabase } from './supabase'
 import type { Category, Item, Note } from './types'
@@ -289,6 +290,7 @@ export class WorkspaceStore {
   }
 
   deleteNote(id: string) {
+    deleteImageFiles([...this.items.values()].filter((i) => i.note_id === id).map((i) => i.image_path))
     this.notes.delete(id)
     for (const it of [...this.items.values()]) if (it.note_id === id) this.items.delete(it.id)
     enqueue({ table: 'notes', kind: 'delete', id, workspace_id: this.workspaceId })
@@ -324,6 +326,7 @@ export class WorkspaceStore {
       category_id: null,
       source: 'manual',
       needs_review: false,
+      image_path: null,
       created_at: now(),
       updated_at: now(),
     }
@@ -343,6 +346,7 @@ export class WorkspaceStore {
   }
 
   deleteItem(id: string) {
+    deleteImageFiles([this.items.get(id)?.image_path])
     this.items.delete(id)
     enqueue({ table: 'items', kind: 'delete', id, workspace_id: this.workspaceId })
     this.emit()
@@ -351,6 +355,7 @@ export class WorkspaceStore {
   deleteChecked(noteId: string) {
     for (const it of [...this.items.values()]) {
       if (it.note_id === noteId && it.checked) {
+        deleteImageFiles([it.image_path])
         this.items.delete(it.id)
         enqueue({ table: 'items', kind: 'delete', id: it.id, workspace_id: this.workspaceId })
       }

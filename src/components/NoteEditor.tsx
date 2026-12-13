@@ -4,6 +4,7 @@ import { normalizeKey } from '../lib/normalize'
 import type { WorkspaceStore } from '../lib/sync'
 import type { Category, Item, Note } from '../lib/types'
 import { Icon, IconButton } from './icons'
+import { ItemImage } from './ItemImage'
 
 const GROUP_KEY = 'groupByCategory'
 
@@ -279,6 +280,7 @@ function ItemRow({
           prüfen
         </button>
       )}
+      <ItemImage item={item} store={store} />
       {categories && (
         <label
           title="Abteilung ändern"

@@ -45,6 +45,7 @@ export function NoteCard({ note, items, store, onOpen }: { note: Note; items: It
               <Icon name="boxEmpty" size={18} />
             </button>
             <span className="min-w-0 break-words pt-1">{i.text}</span>
+            {i.image_path && <Icon name="camera" size={14} className="mt-1.5 shrink-0 text-ink-3" />}
           </li>
         ))}
       </ul>

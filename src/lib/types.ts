@@ -23,6 +23,7 @@ export type Item = {
   category_id: string | null
   source: string
   needs_review: boolean
+  image_path: string | null
   created_at: string
   updated_at: string
 }

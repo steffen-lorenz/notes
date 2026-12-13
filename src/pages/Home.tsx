@@ -9,6 +9,7 @@ import { NoteEditor } from '../components/NoteEditor'
 import { ShareDialog } from '../components/ShareDialog'
 import { TakeNote } from '../components/TakeNote'
 import { useAutoCategorize } from '../lib/ai'
+import { prefetchImages } from '../lib/images'
 import { createWorkspace, signOut, useWorkspaces } from '../lib/session'
 import { useOnline, usePendingCount, useWorkspace } from '../lib/sync'
 import type { Item, Workspace } from '../lib/types'
@@ -91,6 +92,11 @@ function Board({
   const pending = usePendingCount()
 
   useAutoCategorize(store, items, online)
+
+  // Bilder vorab laden, damit sie im Laden auch ohne Empfang da sind
+  useEffect(() => {
+    if (online) void prefetchImages(items)
+  }, [items, online])
 
   // Android-Teilen-Ziel: /share?title=…&text=…&url=… (siehe Manifest share_target)
   useEffect(() => {
