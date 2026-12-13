@@ -25,6 +25,6 @@ create policy "item-images: Mitglieder hochladen" on storage.objects
   for insert to authenticated
   with check (bucket_id = 'item-images' and public.is_member(public.storage_workspace(name)));
 
-create policy "item-images: Mitglieder löschen" on storage.objects
+create policy "item-images: Mitglieder loeschen" on storage.objects
   for delete to authenticated
   using (bucket_id = 'item-images' and public.is_member(public.storage_workspace(name)));

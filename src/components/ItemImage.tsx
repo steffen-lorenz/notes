@@ -68,7 +68,7 @@ export function ItemImage({ item, store }: { item: Item; store: WorkspaceStore }
       </button>
       {input}
       {viewer && (
-        <div className="fixed inset-0 z-[60] flex flex-col bg-black/95" onClick={() => setViewer(false)}>
+        <div className="fixed inset-0 z-[60] flex flex-col bg-black" onClick={() => setViewer(false)}>
           <div className="flex items-center gap-2 p-2 text-white" onClick={(e) => e.stopPropagation()}>
             <button aria-label="Schließen" onClick={() => setViewer(false)} className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/10">
               <Icon name="back" />
