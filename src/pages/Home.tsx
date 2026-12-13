@@ -1,0 +1,184 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Drawer, type View } from '../components/Drawer'
+import { Icon, IconButton } from '../components/icons'
+import { NoteCard } from '../components/NoteCard'
+import { NoteEditor } from '../components/NoteEditor'
+import { ShareDialog } from '../components/ShareDialog'
+import { TakeNote } from '../components/TakeNote'
+import { createWorkspace, signOut, useWorkspaces } from '../lib/session'
+import { useOnline, usePendingCount, useWorkspace } from '../lib/sync'
+import type { Item, Workspace } from '../lib/types'
+
+export function Home({ userId }: { userId: string }) {
+  const { workspaces, reload } = useWorkspaces(userId)
+  const [activeId, setActiveId] = useState<string | null>(() => localStorage.getItem('activeWorkspace'))
+  const [drawer, setDrawer] = useState(false)
+  const [view, setView] = useState<View>('notes')
+  const [share, setShare] = useState(false)
+
+  const active = workspaces?.find((w) => w.id === activeId) ?? workspaces?.[0] ?? null
+
+  useEffect(() => {
+    if (active) localStorage.setItem('activeWorkspace', active.id)
+  }, [active])
+
+  async function create(name: string) {
+    const id = await createWorkspace(name)
+    setActiveId(id)
+    await reload()
+  }
+
+  if (workspaces === null) return <div className="p-6 text-ink-2">Lädt …</div>
+
+  if (!active) return <Onboarding onCreate={create} />
+
+  return (
+    <>
+      <Board
+        key={active.id}
+        workspace={active}
+        view={view}
+        onMenu={() => setDrawer(true)}
+        onShare={() => setShare(true)}
+      />
+      <Drawer
+        open={drawer}
+        onClose={() => setDrawer(false)}
+        workspaces={workspaces}
+        activeId={active.id}
+        onSelect={setActiveId}
+        onCreate={(n) => void create(n)}
+        view={view}
+        onView={setView}
+        onShare={() => setShare(true)}
+        onSignOut={() => void signOut()}
+      />
+      {share && <ShareDialog workspace={active} userId={userId} onClose={() => setShare(false)} onChanged={() => void reload()} />}
+    </>
+  )
+}
+
+function Board({ workspace, view, onMenu, onShare }: { workspace: Workspace; view: View; onMenu: () => void; onShare: () => void }) {
+  const { store, notes, items, ready } = useWorkspace(workspace.id)
+  const [query, setQuery] = useState('')
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const online = useOnline()
+  const pending = usePendingCount()
+
+  const editingId = params.get('note')
+  const openNote = (id: string) => setParams({ note: id })
+  const closeNote = useCallback(() => {
+    if (window.history.state?.idx > 0) navigate(-1)
+    else setParams({}, { replace: true })
+  }, [navigate, setParams])
+
+  const itemsByNote = useMemo(() => {
+    const m = new Map<string, Item[]>()
+    for (const i of items) {
+      const arr = m.get(i.note_id)
+      if (arr) arr.push(i)
+      else m.set(i.note_id, [i])
+    }
+    return m
+  }, [items])
+
+  const q = query.trim().toLowerCase()
+  const visible = notes.filter((n) => {
+    if (n.archived !== (view === 'archive')) return false
+    if (!q) return true
+    return n.title.toLowerCase().includes(q) || (itemsByNote.get(n.id) ?? []).some((i) => i.text.toLowerCase().includes(q))
+  })
+  const pinned = visible.filter((n) => n.pinned)
+  const others = visible.filter((n) => !n.pinned)
+  const editing = editingId ? notes.find((n) => n.id === editingId) : undefined
+
+  const card = (n: (typeof notes)[number]) => (
+    <NoteCard key={n.id} note={n} items={itemsByNote.get(n.id) ?? []} store={store} onOpen={() => openNote(n.id)} />
+  )
+
+  return (
+    <div className="min-h-full">
+      <header className="sticky top-0 z-20 flex h-16 items-center gap-1 border-b border-line bg-white px-2 sm:px-3">
+        <IconButton name="menu" label="Hauptmenü" onClick={onMenu} />
+        <div className="mr-2 hidden min-w-0 items-center gap-2 sm:flex">
+          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-white">
+            <Icon name="bulb" />
+          </span>
+          <span className="truncate text-[22px] text-ink-2">{view === 'archive' ? 'Archiv' : workspace.name}</span>
+        </div>
+        <label className="mx-auto flex h-12 min-w-0 max-w-3xl flex-1 items-center gap-2 rounded-lg bg-[#f1f3f4] px-3 focus-within:bg-white focus-within:shadow-[0_1px_1px_rgba(65,69,73,.3),0_1px_3px_1px_rgba(65,69,73,.15)]">
+          <Icon name="search" className="text-ink-2" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={view === 'archive' ? 'Archiv durchsuchen' : `In „${workspace.name}“ suchen`}
+            className="min-w-0 flex-1 bg-transparent"
+          />
+          {query && <IconButton name="close" label="Suche löschen" size={20} onClick={() => setQuery('')} />}
+        </label>
+        <span
+          title={!online ? 'Offline – Änderungen werden später synchronisiert' : pending ? `${pending} Änderung(en) werden gesendet` : 'Synchronisiert'}
+          className={`flex h-10 w-10 items-center justify-center ${!online ? 'text-ink-2' : pending ? 'text-link' : 'text-ink-3/50'}`}
+        >
+          <Icon name={online ? 'cloudUp' : 'cloudOff'} />
+        </span>
+        <IconButton name="personAdd" label="Workspace teilen" onClick={onShare} />
+      </header>
+
+      <main className="px-3 py-6 sm:px-6">
+        {view === 'notes' && <TakeNote store={store} />}
+
+        {!ready ? (
+          <p className="text-center text-ink-2">Lädt …</p>
+        ) : visible.length === 0 ? (
+          <div className="mt-20 flex flex-col items-center text-ink-3">
+            <Icon name={view === 'archive' ? 'archive' : 'bulb'} size={96} className="opacity-25" />
+            <p className="mt-4 text-[22px]">
+              {q ? 'Keine passenden Notizen' : view === 'archive' ? 'Archivierte Notizen werden hier angezeigt' : 'Hier werden deine Listen angezeigt'}
+            </p>
+          </div>
+        ) : (
+          <div className="mx-auto max-w-[1200px]">
+            {pinned.length > 0 && (
+              <>
+                <h2 className="mb-2 ml-2 text-[11px] font-medium uppercase tracking-wider text-ink-2">Angeheftet</h2>
+                <div className="note-grid mb-6">{pinned.map(card)}</div>
+                {others.length > 0 && <h2 className="mb-2 ml-2 text-[11px] font-medium uppercase tracking-wider text-ink-2">Andere</h2>}
+              </>
+            )}
+            <div className="note-grid">{others.map(card)}</div>
+          </div>
+        )}
+      </main>
+
+      {editing && <NoteEditor note={editing} items={itemsByNote.get(editing.id) ?? []} store={store} onClose={closeNote} />}
+    </div>
+  )
+}
+
+function Onboarding({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
+  const [name, setName] = useState('Zuhause')
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="flex min-h-full items-center justify-center bg-[#f1f3f4] p-4">
+      <form
+        className="w-full max-w-sm rounded-xl border border-line bg-white p-6 shadow-sm"
+        onSubmit={(e) => {
+          e.preventDefault()
+          onCreate(name.trim() || 'Zuhause').catch((err: Error) => setError(err.message))
+        }}
+      >
+        <h1 className="mb-1 text-lg font-medium">Erster Workspace</h1>
+        <p className="mb-4 text-sm text-ink-2">
+          Ein Workspace ist euer gemeinsamer Bereich, z. B. der Haushalt. Danach kannst du ihn per Link teilen.
+        </p>
+        <input value={name} onChange={(e) => setName(e.target.value)} className="mb-3 w-full rounded-md border border-line px-3 py-2 focus:border-link" />
+        {error && <p className="mb-3 text-sm text-red-700">{error}</p>}
+        <button className="w-full rounded-md bg-link px-4 py-2.5 font-medium text-white hover:brightness-110">Anlegen</button>
+        <p className="mt-4 text-sm text-ink-2">Eingeladen worden? Öffne einfach den Einladungslink.</p>
+      </form>
+    </div>
+  )
+}

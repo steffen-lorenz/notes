@@ -1,0 +1,75 @@
+# Einkauf
+
+Gemeinsame Einkaufslisten im Stil von Google Keep, mit geteilten Workspaces.
+PWA (React + Vite) mit Supabase als Backend; funktioniert offline und synchronisiert in Echtzeit.
+
+## Stand: Stufe 1 (MVP)
+
+- Login mit E-Mail und Passwort
+- Workspaces anlegen, umbenennen, verlassen; per Einladungslink teilen (7 Tage gültig)
+- Checklisten-Notizen wie in Keep: „Liste erstellen …“, Enter = neues Element, Rücktaste auf leerem Element = löschen,
+  abhaken direkt auf der Karte, erledigte Elemente einklappbar und löschbar
+- Farben, Anheften, Archiv, Suche
+- Echtzeit: Änderungen anderer Mitglieder erscheinen sofort
+- Offline: Notizen liegen in IndexedDB, Änderungen gehen in eine Warteschlange und werden gesendet, sobald wieder online
+  (Wolken-Symbol oben rechts: blau = Änderungen ausstehend, durchgestrichen = offline)
+- Installierbar als App (PWA) auf Android und Desktop
+
+## Einrichten
+
+1. Auf [supabase.com](https://supabase.com) ein Projekt anlegen (Region z. B. Frankfurt).
+2. Im SQL-Editor den Inhalt von `supabase/migrations/20261213000000_init.sql` ausführen
+   (oder mit der Supabase-CLI: `supabase link` und `supabase db push`).
+3. Unter *Project Settings → API* die Project URL und den `anon`-Key kopieren und in `.env.local` eintragen
+   (Vorlage: `.env.example`).
+4. Unter *Authentication → URL Configuration* die Site URL auf die spätere Adresse der App setzen
+   (lokal: `http://localhost:5173`).
+5. Optional für den Haushalt: unter *Authentication → Providers → Email* „Confirm email“ ausschalten,
+   dann ist man nach der Registrierung direkt angemeldet.
+
+```powershell
+npm install
+npm run dev
+```
+
+## Veröffentlichen auf Vercel
+
+`vercel.json` ist fertig: Build mit Vite, alle Pfade auf `index.html` (damit Einladungslinks `/invite/…` funktionieren),
+Service Worker und Manifest werden nie gecacht (Updates kommen sofort an), `assets/` dauerhaft.
+
+1. Repo auf GitHub pushen (privat).
+2. Auf [vercel.com](https://vercel.com) → *Add New → Project* → das Repo importieren. Vercel erkennt Vite selbst.
+3. Unter *Environment Variables* eintragen (Werte wie in `.env.local`):
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY` (der Publishable Key)
+4. *Deploy*. Danach in Supabase unter *Authentication → URL Configuration* die Vercel-Adresse
+   (z. B. `https://einkauf-xyz.vercel.app`) als Site URL eintragen.
+5. Am Handy die Adresse in Chrome öffnen → Menü → *App installieren* bzw. *Zum Startbildschirm hinzufügen*.
+
+Ändert man die Umgebungsvariablen später, muss man neu deployen (Vite baut sie beim Build ein).
+
+Andere Hoster (eigener Server, Cloudflare Pages, Netlify) gehen genauso: `npm run build`, `dist/` ausliefern,
+alle unbekannten Pfade auf `index.html` umleiten, HTTPS ist Pflicht für die Installation als App.
+
+## Aufbau
+
+| Datei | Inhalt |
+|---|---|
+| `supabase/migrations/…_init.sql` | Tabellen, Row-Level-Security, RPCs (`create_workspace`, `accept_invite`, `invite_info`), Realtime |
+| `src/lib/sync.ts` | Offline-first Store pro Workspace: lokaler Cache, Outbox, Realtime-Abgleich |
+| `src/lib/session.ts` | Login-Status, Workspaces, Einladungen, Mitglieder |
+| `src/pages/Home.tsx` | Kopfzeile, Suche, Notizraster |
+| `src/components/NoteEditor.tsx` | Notiz bearbeiten (Checkliste, Farbe, Archiv, Löschen) |
+| `src/components/TakeNote.tsx` | „Liste erstellen …“-Leiste |
+
+### Synchronisation
+
+IDs werden im Client erzeugt, alle Schreibvorgänge sind idempotente `upsert`s oder `delete`s.
+Lokal gilt: Solange für eine Zeile noch eine Änderung aussteht, werden Echtzeit-Events für diese Zeile ignoriert.
+Danach gewinnt der letzte Schreiber. Bei Wiederverbindung wird der Workspace komplett neu geladen.
+
+### Vorbereitet für Stufe 2
+
+Die Tabelle `items` hat bereits `quantity`, `category_id` und `source`. Jeder Workspace bekommt beim Anlegen
+Standard-Abteilungen (`categories`, mit Reihenfolge der Gänge). Dort docken KI-Einsortierung (Supabase Edge Function
+mit OpenRouter) und die Einkaufsinbox an.
