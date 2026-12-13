@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { CategoriesDialog } from '../components/CategoriesDialog'
 import { Drawer, type View } from '../components/Drawer'
 import { Icon, IconButton } from '../components/icons'
+import { InboxDialog } from '../components/InboxDialog'
 import { NoteCard } from '../components/NoteCard'
 import { NoteEditor } from '../components/NoteEditor'
 import { ShareDialog } from '../components/ShareDialog'
 import { TakeNote } from '../components/TakeNote'
+import { useAutoCategorize } from '../lib/ai'
 import { createWorkspace, signOut, useWorkspaces } from '../lib/session'
 import { useOnline, usePendingCount, useWorkspace } from '../lib/sync'
 import type { Item, Workspace } from '../lib/types'
@@ -16,6 +19,7 @@ export function Home({ userId }: { userId: string }) {
   const [drawer, setDrawer] = useState(false)
   const [view, setView] = useState<View>('notes')
   const [share, setShare] = useState(false)
+  const [categoriesOpen, setCategoriesOpen] = useState(false)
 
   const active = workspaces?.find((w) => w.id === activeId) ?? workspaces?.[0] ?? null
 
@@ -41,6 +45,8 @@ export function Home({ userId }: { userId: string }) {
         view={view}
         onMenu={() => setDrawer(true)}
         onShare={() => setShare(true)}
+        categoriesOpen={categoriesOpen}
+        onCloseCategories={() => setCategoriesOpen(false)}
       />
       <Drawer
         open={drawer}
@@ -52,6 +58,7 @@ export function Home({ userId }: { userId: string }) {
         view={view}
         onView={setView}
         onShare={() => setShare(true)}
+        onCategories={() => setCategoriesOpen(true)}
         onSignOut={() => void signOut()}
       />
       {share && <ShareDialog workspace={active} userId={userId} onClose={() => setShare(false)} onChanged={() => void reload()} />}
@@ -59,13 +66,40 @@ export function Home({ userId }: { userId: string }) {
   )
 }
 
-function Board({ workspace, view, onMenu, onShare }: { workspace: Workspace; view: View; onMenu: () => void; onShare: () => void }) {
-  const { store, notes, items, ready } = useWorkspace(workspace.id)
+function Board({
+  workspace,
+  view,
+  onMenu,
+  onShare,
+  categoriesOpen,
+  onCloseCategories,
+}: {
+  workspace: Workspace
+  view: View
+  onMenu: () => void
+  onShare: () => void
+  categoriesOpen: boolean
+  onCloseCategories: () => void
+}) {
+  const { store, notes, items, categories, ready } = useWorkspace(workspace.id)
+  const location = useLocation()
+  const [inbox, setInbox] = useState<{ text: string } | null>(null)
   const [query, setQuery] = useState('')
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const online = useOnline()
   const pending = usePendingCount()
+
+  useAutoCategorize(store, items, online)
+
+  // Android-Teilen-Ziel: /share?title=…&text=…&url=… (siehe Manifest share_target)
+  useEffect(() => {
+    if (location.pathname !== '/share') return
+    const p = new URLSearchParams(location.search)
+    const shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join('\n')
+    setInbox({ text: shared })
+    navigate('/', { replace: true })
+  }, [location.pathname, location.search, navigate])
 
   const editingId = params.get('note')
   const openNote = (id: string) => setParams({ note: id })
@@ -124,7 +158,8 @@ function Board({ workspace, view, onMenu, onShare }: { workspace: Workspace; vie
         >
           <Icon name={online ? 'cloudUp' : 'cloudOff'} />
         </span>
-        <IconButton name="personAdd" label="Workspace teilen" onClick={onShare} />
+        <IconButton name="inbox" label="Einkaufsinbox" onClick={() => setInbox({ text: '' })} />
+        <IconButton name="personAdd" label="Workspace teilen" onClick={onShare} className="hidden sm:inline-flex" />
       </header>
 
       <main className="px-3 py-6 sm:px-6">
@@ -153,7 +188,24 @@ function Board({ workspace, view, onMenu, onShare }: { workspace: Workspace; vie
         )}
       </main>
 
-      {editing && <NoteEditor note={editing} items={itemsByNote.get(editing.id) ?? []} store={store} onClose={closeNote} />}
+      {editing && (
+        <NoteEditor note={editing} items={itemsByNote.get(editing.id) ?? []} categories={categories} store={store} onClose={closeNote} />
+      )}
+      {inbox && (
+        <InboxDialog
+          store={store}
+          notes={notes}
+          items={items}
+          categories={categories}
+          initialText={inbox.text}
+          onClose={() => setInbox(null)}
+          onOpenNote={(id) => {
+            setInbox(null)
+            openNote(id)
+          }}
+        />
+      )}
+      {categoriesOpen && <CategoriesDialog categories={categories} store={store} onClose={onCloseCategories} />}
     </div>
   )
 }

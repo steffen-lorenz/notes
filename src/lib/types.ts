@@ -22,8 +22,11 @@ export type Item = {
   quantity: string | null
   category_id: string | null
   source: string
+  needs_review: boolean
   created_at: string
   updated_at: string
 }
 
 export type Member = { user_id: string; role: string; display_name: string }
+
+export type Category = { id: string; workspace_id: string; name: string; position: number }

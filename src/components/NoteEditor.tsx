@@ -1,13 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { colorBg, noteColors } from '../lib/colors'
+import { normalizeKey } from '../lib/normalize'
 import type { WorkspaceStore } from '../lib/sync'
-import type { Item, Note } from '../lib/types'
+import type { Category, Item, Note } from '../lib/types'
 import { Icon, IconButton } from './icons'
 
-export function NoteEditor({ note, items, store, onClose }: { note: Note; items: Item[]; store: WorkspaceStore; onClose: () => void }) {
+const GROUP_KEY = 'groupByCategory'
+
+export function NoteEditor({
+  note,
+  items,
+  categories,
+  store,
+  onClose,
+}: {
+  note: Note
+  items: Item[]
+  categories: Category[]
+  store: WorkspaceStore
+  onClose: () => void
+}) {
   const [focusId, setFocusId] = useState<string | null>(null)
   const [showDone, setShowDone] = useState(true)
   const [palette, setPalette] = useState(false)
+  const [grouped, setGrouped] = useState(() => localStorage.getItem(GROUP_KEY) === '1')
   const open = items.filter((i) => !i.checked)
   const done = items.filter((i) => i.checked)
 
@@ -16,6 +32,11 @@ export function NoteEditor({ note, items, store, onClose }: { note: Note; items:
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  function toggleGrouped() {
+    localStorage.setItem(GROUP_KEY, grouped ? '0' : '1')
+    setGrouped(!grouped)
+  }
 
   function addAfter(afterId?: string) {
     setFocusId(store.addItem(note.id, '', afterId))
@@ -26,6 +47,31 @@ export function NoteEditor({ note, items, store, onClose }: { note: Note; items:
     store.deleteItem(item.id)
     setFocusId(open[idx - 1]?.id ?? null)
   }
+
+  const row = (i: Item) => (
+    <ItemRow
+      key={i.id}
+      item={i}
+      store={store}
+      categories={grouped ? categories : null}
+      focus={focusId === i.id}
+      onFocused={() => setFocusId(null)}
+      onEnter={() => addAfter(i.id)}
+      onBackspaceEmpty={() => removeAndFocusPrev(i)}
+    />
+  )
+
+  // Gruppen in der Reihenfolge der Gänge; noch nicht Einsortiertes am Ende
+  const groups = grouped
+    ? [
+        ...categories.map((c) => ({ id: c.id, name: c.name, items: open.filter((i) => i.category_id === c.id) })),
+        {
+          id: 'none',
+          name: 'Noch nicht einsortiert',
+          items: open.filter((i) => !i.category_id || !categories.some((c) => c.id === i.category_id)),
+        },
+      ].filter((g) => g.items.length > 0)
+    : []
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
@@ -44,6 +90,13 @@ export function NoteEditor({ note, items, store, onClose }: { note: Note; items:
             className="min-w-0 flex-1 bg-transparent px-2 py-2 text-[22px] leading-7 placeholder:text-ink-3"
           />
           <IconButton
+            name="sort"
+            label={grouped ? 'In eingegebener Reihenfolge' : 'Nach Abteilung sortieren'}
+            active={grouped}
+            className={grouped ? 'bg-black/8' : ''}
+            onClick={toggleGrouped}
+          />
+          <IconButton
             name="pin"
             label={note.pinned ? 'Loslösen' : 'Anheften'}
             active={note.pinned}
@@ -52,17 +105,14 @@ export function NoteEditor({ note, items, store, onClose }: { note: Note; items:
         </div>
 
         <div className="flex-1 overflow-y-auto px-2 pb-3">
-          {open.map((i) => (
-            <ItemRow
-              key={i.id}
-              item={i}
-              store={store}
-              focus={focusId === i.id}
-              onFocused={() => setFocusId(null)}
-              onEnter={() => addAfter(i.id)}
-              onBackspaceEmpty={() => removeAndFocusPrev(i)}
-            />
-          ))}
+          {grouped
+            ? groups.map((g) => (
+                <section key={g.id} className="mb-1">
+                  <h3 className="px-2 pb-0.5 pt-3 text-xs font-medium uppercase tracking-wide text-ink-2">{g.name}</h3>
+                  {g.items.map(row)}
+                </section>
+              ))
+            : open.map(row)}
           <button onClick={() => addAfter()} className="flex h-10 w-full items-center gap-3 pl-2 text-left text-ink-2 hover:text-ink">
             <Icon name="add" size={20} />
             <span>Listenelement</span>
@@ -76,7 +126,16 @@ export function NoteEditor({ note, items, store, onClose }: { note: Note; items:
               </button>
               {showDone &&
                 done.map((i) => (
-                  <ItemRow key={i.id} item={i} store={store} focus={false} onFocused={() => {}} onEnter={() => {}} onBackspaceEmpty={() => store.deleteItem(i.id)} />
+                  <ItemRow
+                    key={i.id}
+                    item={i}
+                    store={store}
+                    categories={null}
+                    focus={false}
+                    onFocused={() => {}}
+                    onEnter={() => {}}
+                    onBackspaceEmpty={() => store.deleteItem(i.id)}
+                  />
                 ))}
             </div>
           )}
@@ -140,6 +199,7 @@ export function NoteEditor({ note, items, store, onClose }: { note: Note; items:
 function ItemRow({
   item,
   store,
+  categories,
   focus,
   onFocused,
   onEnter,
@@ -147,6 +207,8 @@ function ItemRow({
 }: {
   item: Item
   store: WorkspaceStore
+  /** gesetzt = Abteilungsauswahl anzeigen */
+  categories: Category[] | null
   focus: boolean
   onFocused: () => void
   onEnter: () => void
@@ -156,6 +218,7 @@ function ItemRow({
   // Lokaler Text, damit Echtzeit-Updates nicht in die laufende Eingabe funken
   const [text, setText] = useState(item.text)
   const [editing, setEditing] = useState(false)
+  const keyAtFocus = useRef('')
 
   useEffect(() => {
     if (!editing) setText(item.text)
@@ -180,11 +243,20 @@ function ItemRow({
       <input
         ref={ref}
         value={text}
-        onFocus={() => setEditing(true)}
-        onBlur={() => setEditing(false)}
+        onFocus={() => {
+          setEditing(true)
+          keyAtFocus.current = normalizeKey(item.text)
+        }}
+        onBlur={() => {
+          setEditing(false)
+          // Artikel geändert → neu einsortieren lassen
+          if (item.category_id && normalizeKey(text) !== keyAtFocus.current) {
+            store.updateItem(item.id, { category_id: null })
+          }
+        }}
         onChange={(e) => {
           setText(e.target.value)
-          store.updateItem(item.id, { text: e.target.value })
+          store.updateItem(item.id, { text: e.target.value, ...(item.needs_review ? { needs_review: false } : {}) })
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
@@ -197,6 +269,37 @@ function ItemRow({
         }}
         className={`min-w-0 flex-1 bg-transparent py-2 ${item.checked ? 'text-ink-2 line-through' : ''}`}
       />
+      {item.quantity && <span className="shrink-0 rounded bg-black/6 px-1.5 py-0.5 text-xs text-ink-2">{item.quantity}</span>}
+      {item.needs_review && !item.checked && (
+        <button
+          title="Von der KI unsicher erkannt – antippen, wenn es passt"
+          onClick={() => store.updateItem(item.id, { needs_review: false })}
+          className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-[#8a5a00]"
+        >
+          prüfen
+        </button>
+      )}
+      {categories && (
+        <label
+          title="Abteilung ändern"
+          className="relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-3 hover:bg-black/8 hover:text-ink-2"
+        >
+          <Icon name="label" size={18} />
+          <select
+            aria-label="Abteilung ändern"
+            value={item.category_id ?? ''}
+            onChange={(e) => store.setItemCategory(item.id, e.target.value || null)}
+            className="absolute inset-0 cursor-pointer opacity-0"
+          >
+            <option value="">Noch nicht einsortiert</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <IconButton
         name="close"
         label="Element löschen"

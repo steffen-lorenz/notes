@@ -68,8 +68,28 @@ IDs werden im Client erzeugt, alle Schreibvorgänge sind idempotente `upsert`s o
 Lokal gilt: Solange für eine Zeile noch eine Änderung aussteht, werden Echtzeit-Events für diese Zeile ignoriert.
 Danach gewinnt der letzte Schreiber. Bei Wiederverbindung wird der Workspace komplett neu geladen.
 
-### Vorbereitet für Stufe 2
+## Stufe 2: KI-Einsortierung und Einkaufsinbox
 
-Die Tabelle `items` hat bereits `quantity`, `category_id` und `source`. Jeder Workspace bekommt beim Anlegen
-Standard-Abteilungen (`categories`, mit Reihenfolge der Gänge). Dort docken KI-Einsortierung (Supabase Edge Function
-mit OpenRouter) und die Einkaufsinbox an.
+- **Automatische Abteilung:** Neue Einträge ohne Abteilung werden nach kurzer Pause im Hintergrund einsortiert.
+  Bekannte Artikel kommen aus der Lerntabelle `item_memory` (ohne KI-Aufruf), nur Unbekanntes geht an das Modell.
+- **Ansicht nach Abteilung:** Sortier-Symbol oben im Editor. Über das Etikett-Symbol an jedem Eintrag lässt sich die
+  Abteilung von Hand ändern; das wird gemerkt und gilt künftig für den ganzen Workspace.
+- **Abteilungen verwalten:** Menü → Abteilungen (umbenennen, Reihenfolge der Gänge, hinzufügen, löschen).
+- **Einkaufsinbox:** Inbox-Symbol oben rechts. Text, WhatsApp-Nachricht, Foto vom Zettel oder Screenshot → die KI
+  liest die Artikel heraus, überspringt Doppelte und legt den Rest einsortiert in die gewählte Liste.
+  Unsichere Treffer werden mit „prüfen“ markiert.
+- **Android-Teilen:** Ist die App installiert, erscheint „Einkauf“ im Teilen-Menü (z. B. aus WhatsApp) und öffnet die
+  Inbox mit dem geteilten Text. Bilder teilen kommt später (braucht einen eigenen Service Worker).
+
+### Einrichten
+
+1. SQL-Editor: `supabase/migrations/20261214000000_stufe2_ki.sql` ausführen.
+2. [openrouter.ai](https://openrouter.ai) → API-Key erstellen (am besten mit Ausgabenlimit, z. B. 5 $).
+3. Supabase → *Edge Functions → Secrets*: `OPENROUTER_API_KEY` eintragen.
+   Optional `OPENROUTER_MODEL` (Standard: `anthropic/claude-haiku-5.5`, kann Bilder lesen und ist günstig).
+4. Supabase → *Edge Functions → Deploy a new function → Via Editor*: Name `ai`, Inhalt von
+   `supabase/functions/ai/index.ts` einfügen, *Deploy*. „Verify JWT“ eingeschaltet lassen.
+   Alternativ mit der CLI: `npx supabase login`, dann `npx supabase functions deploy ai --project-ref <ref>`.
+
+Die Function läuft mit dem Token des angemeldeten Nutzers; RLS prüft also auch hier die Workspace-Mitgliedschaft.
+Der OpenRouter-Key liegt nur in Supabase, nie in der App.

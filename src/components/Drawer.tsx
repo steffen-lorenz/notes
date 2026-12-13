@@ -14,6 +14,7 @@ export function Drawer({
   view,
   onView,
   onShare,
+  onCategories,
   onSignOut,
 }: {
   open: boolean
@@ -25,6 +26,7 @@ export function Drawer({
   view: View
   onView: (v: View) => void
   onShare: () => void
+  onCategories: () => void
   onSignOut: () => void
 }) {
   const [newName, setNewName] = useState<string | null>(null)
@@ -78,6 +80,7 @@ export function Drawer({
         )}
 
         <div className="my-2 border-t border-line" />
+        {activeId && <Entry icon="label" label="Abteilungen" onClick={() => (onCategories(), onClose())} />}
         {activeId && <Entry icon="personAdd" label="Workspace teilen" onClick={() => (onShare(), onClose())} />}
         <Entry icon="logout" label="Abmelden" onClick={onSignOut} />
       </nav>
