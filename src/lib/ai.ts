@@ -61,7 +61,7 @@ export function useAutoCategorize(store: WorkspaceStore, items: Item[], online: 
 
 export type InboxResult = {
   added: { text: string; quantity: string | null; category_id: string | null; needs_review: boolean }[]
-  duplicates: { text: string; existing: string }[]
+  duplicates: { text: string; existing: string; quantity: string | null }[]
 }
 
 export function sendToInbox(workspaceId: string, noteId: string, text: string, image: string | null) {

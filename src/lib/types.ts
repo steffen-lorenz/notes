@@ -31,3 +31,9 @@ export type Item = {
 export type Member = { user_id: string; role: string; display_name: string }
 
 export type Category = { id: string; workspace_id: string; name: string; position: number }
+
+/** Laden mit eigener Reihenfolge der Abteilungen */
+export type Store = { id: string; workspace_id: string; name: string; position: number; category_order: string[] }
+
+/** Gemerkter Artikel (für Abteilung und Vorschläge beim Tippen) */
+export type Memory = { key: string; label: string | null; category_id: string; uses: number }

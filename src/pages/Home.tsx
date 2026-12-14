@@ -82,7 +82,7 @@ function Board({
   categoriesOpen: boolean
   onCloseCategories: () => void
 }) {
-  const { store, notes, items, categories, ready } = useWorkspace(workspace.id)
+  const { store, notes, items, categories, stores, ready } = useWorkspace(workspace.id)
   const location = useLocation()
   const [inbox, setInbox] = useState<{ text: string } | null>(null)
   const [query, setQuery] = useState('')
@@ -159,7 +159,13 @@ function Board({
           {query && <IconButton name="close" label="Suche löschen" size={20} onClick={() => setQuery('')} />}
         </label>
         <span
-          title={!online ? 'Offline – Änderungen werden später synchronisiert' : pending ? `${pending} Änderung(en) werden gesendet` : 'Synchronisiert'}
+          title={
+            !online
+              ? 'Offline – Änderungen werden später synchronisiert'
+              : pending
+                ? `${pending} Änderung(en) werden gesendet`
+                : 'Synchronisiert'
+          }
           className={`flex h-10 w-10 items-center justify-center ${!online ? 'text-ink-2' : pending ? 'text-link' : 'text-ink-3/50'}`}
         >
           <Icon name={online ? 'cloudUp' : 'cloudOff'} />
@@ -177,7 +183,11 @@ function Board({
           <div className="mt-20 flex flex-col items-center text-ink-3">
             <Icon name={view === 'archive' ? 'archive' : 'bulb'} size={96} className="opacity-25" />
             <p className="mt-4 text-[22px]">
-              {q ? 'Keine passenden Notizen' : view === 'archive' ? 'Archivierte Notizen werden hier angezeigt' : 'Hier werden deine Listen angezeigt'}
+              {q
+                ? 'Keine passenden Notizen'
+                : view === 'archive'
+                  ? 'Archivierte Notizen werden hier angezeigt'
+                  : 'Hier werden deine Listen angezeigt'}
             </p>
           </div>
         ) : (
@@ -195,7 +205,14 @@ function Board({
       </main>
 
       {editing && (
-        <NoteEditor note={editing} items={itemsByNote.get(editing.id) ?? []} categories={categories} store={store} onClose={closeNote} />
+        <NoteEditor
+          note={editing}
+          items={itemsByNote.get(editing.id) ?? []}
+          categories={categories}
+          stores={stores}
+          store={store}
+          onClose={closeNote}
+        />
       )}
       {inbox && (
         <InboxDialog
@@ -211,7 +228,7 @@ function Board({
           }}
         />
       )}
-      {categoriesOpen && <CategoriesDialog categories={categories} store={store} onClose={onCloseCategories} />}
+      {categoriesOpen && <CategoriesDialog categories={categories} stores={stores} store={store} onClose={onCloseCategories} />}
     </div>
   )
 }
@@ -232,7 +249,11 @@ function Onboarding({ onCreate }: { onCreate: (name: string) => Promise<void> })
         <p className="mb-4 text-sm text-ink-2">
           Ein Workspace ist euer gemeinsamer Bereich, z. B. der Haushalt. Danach kannst du ihn per Link teilen.
         </p>
-        <input value={name} onChange={(e) => setName(e.target.value)} className="mb-3 w-full rounded-md border border-line px-3 py-2 focus:border-link" />
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="mb-3 w-full rounded-md border border-line px-3 py-2 focus:border-link"
+        />
         {error && <p className="mb-3 text-sm text-red-700">{error}</p>}
         <button className="w-full rounded-md bg-link px-4 py-2.5 font-medium text-white hover:brightness-110">Anlegen</button>
         <p className="mt-4 text-sm text-ink-2">Eingeladen worden? Öffne einfach den Einladungslink.</p>

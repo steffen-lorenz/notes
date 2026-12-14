@@ -32,6 +32,8 @@ export default defineConfig({
         // App-Shell offline; Daten kommen aus IndexedDB (siehe src/lib/sync.ts)
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        // Push-Benachrichtigungen anzeigen
+        importScripts: ['push-sw.js'],
       },
     }),
   ],

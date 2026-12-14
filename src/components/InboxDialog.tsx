@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { resizeImage, sendToInbox, type InboxResult } from '../lib/ai'
+import { notify } from '../lib/push'
 import { flush, hasPending, useOnline, type WorkspaceStore } from '../lib/sync'
 import type { Category, Item, Note } from '../lib/types'
 import { Icon, IconButton } from './icons'
@@ -71,6 +72,12 @@ export function InboxDialog({
       localStorage.setItem(`inboxTarget:${store.workspaceId}`, noteId)
       const res = await sendToInbox(store.workspaceId, noteId, text, image)
       setResult({ ...res, noteId })
+      if (res.added.length)
+        notify(
+          store.workspaceId,
+          'added',
+          res.added.map((a) => a.text),
+        ).catch(() => {})
       setTarget(noteId)
       void store.refresh()
     } catch (e) {
@@ -118,14 +125,17 @@ export function InboxDialog({
                       {a.text}
                       {a.quantity && <span className="ml-2 rounded bg-black/6 px-1.5 py-0.5 text-xs text-ink-2">{a.quantity}</span>}
                     </span>
-                    {a.needs_review && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-[#8a5a00]">prüfen</span>}
+                    {a.needs_review && (
+                      <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-[#8a5a00]">prüfen</span>
+                    )}
                     <span className="text-xs text-ink-3">{catName(a.category_id)}</span>
                   </li>
                 ))}
               </ul>
               {result.duplicates.length > 0 && (
                 <p className="mb-4 text-sm text-ink-2">
-                  Schon auf der Liste: {result.duplicates.map((d) => d.existing).join(', ')}
+                  Schon auf der Liste:{' '}
+                  {result.duplicates.map((d) => (d.quantity ? `${d.existing} (jetzt ${d.quantity})` : d.existing)).join(', ')}
                 </p>
               )}
               <div className="flex gap-2">
@@ -162,7 +172,9 @@ export function InboxDialog({
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 rows={6}
-                placeholder={'Nachricht, Liste oder Rezept einfügen …\n\nz. B. „Bring bitte noch 2 Liter Milch, Bananen und was fürs Frühstück mit“'}
+                placeholder={
+                  'Nachricht, Liste oder Rezept einfügen …\n\nz. B. „Bring bitte noch 2 Liter Milch, Bananen und was fürs Frühstück mit“'
+                }
                 className="mb-3 w-full resize-y rounded-md border border-line px-3 py-2 focus:border-link"
               />
 
@@ -200,8 +212,8 @@ export function InboxDialog({
                 {busy ? 'Wird gelesen …' : 'Einsortieren'}
               </button>
               <p className="mt-3 text-xs text-ink-3">
-                Die KI liest die Artikel heraus, überspringt was schon auf der Liste steht und ordnet alles einer Abteilung zu.
-                Unsicheres wird mit „prüfen“ markiert.
+                Die KI liest die Artikel heraus, überspringt was schon auf der Liste steht und ordnet alles einer Abteilung zu. Unsicheres
+                wird mit „prüfen“ markiert.
               </p>
             </>
           )}

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { disablePush, enablePush, usePushState } from '../lib/push'
 import type { Workspace } from '../lib/types'
 import { Icon, type IconName } from './icons'
 
@@ -30,6 +31,20 @@ export function Drawer({
   onSignOut: () => void
 }) {
   const [newName, setNewName] = useState<string | null>(null)
+  const push = usePushState()
+  const [pushBusy, setPushBusy] = useState(false)
+
+  async function togglePush() {
+    setPushBusy(true)
+    try {
+      if (push === 'on') await disablePush()
+      else await enablePush()
+    } catch (e) {
+      alert((e as Error).message)
+    } finally {
+      setPushBusy(false)
+    }
+  }
 
   return (
     <>
@@ -47,13 +62,7 @@ export function Drawer({
 
         <div className="mx-6 mt-4 mb-1 text-xs font-medium uppercase tracking-wide text-ink-3">Workspaces</div>
         {workspaces.map((w) => (
-          <Entry
-            key={w.id}
-            icon="group"
-            label={w.name}
-            active={w.id === activeId}
-            onClick={() => (onSelect(w.id), onClose())}
-          />
+          <Entry key={w.id} icon="group" label={w.name} active={w.id === activeId} onClick={() => (onSelect(w.id), onClose())} />
         ))}
         {newName === null ? (
           <Entry icon="add" label="Neuer Workspace" onClick={() => setNewName('')} />
@@ -82,6 +91,23 @@ export function Drawer({
         <div className="my-2 border-t border-line" />
         {activeId && <Entry icon="label" label="Abteilungen" onClick={() => (onCategories(), onClose())} />}
         {activeId && <Entry icon="personAdd" label="Workspace teilen" onClick={() => (onShare(), onClose())} />}
+        {push !== 'unsupported' && (
+          <Entry
+            icon={push === 'on' ? 'bell' : 'bellOff'}
+            label={
+              pushBusy
+                ? 'Benachrichtigungen …'
+                : push === 'on'
+                  ? 'Benachrichtigungen: an'
+                  : push === 'denied'
+                    ? 'Benachrichtigungen: blockiert'
+                    : 'Benachrichtigungen: aus'
+            }
+            onClick={() =>
+              push === 'denied' ? alert('Benachrichtigungen sind in den Browser-/App-Einstellungen blockiert.') : void togglePush()
+            }
+          />
+        )}
         <Entry icon="logout" label="Abmelden" onClick={onSignOut} />
       </nav>
     </>

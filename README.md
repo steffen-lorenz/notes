@@ -106,3 +106,24 @@ auch ohne Empfang angezeigt werden. Wird ein Eintrag gelöscht, wird das Bild mi
 
 Einrichten: im SQL-Editor `supabase/migrations/20261215000000_item_images.sql` ausführen
 (legt die Spalte `image_path`, den Bucket und die Zugriffsregeln an).
+
+## Einkaufsmodus, Läden, Vorschläge, Push
+
+- **Einkaufsmodus** (Einkaufswagen-Symbol in einer Liste): nach Abteilungen des gewählten Ladens sortiert, große Tippflächen,
+  Bildschirm bleibt an. Abgehakte Einträge rutschen nach kurzer Pause in „Im Wagen“.
+- **Läden** (Menü → Abteilungen → Laden): jeder Laden hat eine eigene Reihenfolge der Abteilungen (`stores.category_order`).
+  Die Auswahl merkt sich jedes Gerät selbst.
+- **Vorschläge beim Tippen**: aus bisher gekauften Artikeln (`item_memory.label`/`uses`, gezählt beim Abhaken über `note_bought`).
+  Ein Vorschlag setzt gleich die Abteilung.
+- **Mengen zusammenführen**: Bringt die Inbox einen Artikel, der schon offen auf der Liste steht, wird die Menge ergänzt
+  („2 l“ + „1 l“ → „3 l“, sonst „2 + 1 Packung“).
+- **Push** (Menü → Benachrichtigungen): Edge Function `notify` meldet den anderen Mitgliedern neue Einträge
+  (gebündelt nach 1 Minute Ruhe oder wenn die App in den Hintergrund geht) und „Ich bin im Laden“.
+
+### Einrichten
+
+1. Migration `supabase/migrations/20261216000000_laeden_vorschlaege_push.sql` ausführen.
+2. Edge Function `notify` deployen (Verify JWT an) und `ai` neu deployen.
+3. VAPID-Schlüsselpaar als Secrets `VAPID_PUBLIC_KEY` und `VAPID_PRIVATE_KEY` hinterlegen. Der öffentliche Schlüssel
+   muss zu `VAPID_PUBLIC_KEY` in `src/lib/push.ts` passen. Neues Paar erzeugen: `npx web-push generate-vapid-keys`
+   (dann auch den öffentlichen Schlüssel in `push.ts` ersetzen; bestehende Abos müssen neu eingeschaltet werden).

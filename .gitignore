@@ -25,3 +25,4 @@ dist-ssr
 
 .env.local
 test-accounts.local.json
+vapid.local.json

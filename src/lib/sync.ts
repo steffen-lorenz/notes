@@ -8,11 +8,12 @@ import { get, set } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
 import { deleteImageFiles } from './images'
 import { normalizeKey } from './normalize'
+import { trackAdded, trackRemoved, trackUpdated } from './push'
 import { supabase } from './supabase'
-import type { Category, Item, Note } from './types'
+import type { Category, Item, Memory, Note, Store } from './types'
 
-type Table = 'notes' | 'items' | 'categories'
-type Row = Note | Item | Category
+type Table = 'notes' | 'items' | 'categories' | 'stores'
+type Row = Note | Item | Category | Store
 type Op = { table: Table; kind: 'upsert' | 'delete'; id: string; workspace_id: string; row?: Row }
 
 // ---------------------------------------------------------------------------
@@ -129,7 +130,14 @@ export function useOnline() {
 // ---------------------------------------------------------------------------
 // Workspace-Store
 // ---------------------------------------------------------------------------
-export type Snapshot = { notes: Note[]; items: Item[]; categories: Category[]; ready: boolean }
+export type Snapshot = {
+  notes: Note[]
+  items: Item[]
+  categories: Category[]
+  stores: Store[]
+  memory: Memory[]
+  ready: boolean
+}
 
 const now = () => new Date().toISOString()
 
@@ -137,11 +145,15 @@ export class WorkspaceStore {
   private notes = new Map<string, Note>()
   private items = new Map<string, Item>()
   private categories = new Map<string, Category>()
+  private stores = new Map<string, Store>()
+  private memory = new Map<string, Memory>()
   private listeners = new Set<() => void>()
-  private snapshot: Snapshot = { notes: [], items: [], categories: [], ready: false }
+  private snapshot: Snapshot = { notes: [], items: [], categories: [], stores: [], memory: [], ready: false }
   private channel: RealtimeChannel | null = null
   private cacheTimer: ReturnType<typeof setTimeout> | undefined
   private refs = 0
+  /** Zählt Starts/Stopps, damit ein überholter (asynchroner) Start abbricht */
+  private generation = 0
   readonly workspaceId: string
 
   constructor(workspaceId: string) {
@@ -165,6 +177,8 @@ export class WorkspaceStore {
       notes: [...this.notes.values()].sort((a, b) => b.position - a.position),
       items: [...this.items.values()].sort(byPos),
       categories: [...this.categories.values()].sort(byPos),
+      stores: [...this.stores.values()].sort(byPos),
+      memory: [...this.memory.values()],
       ready: true,
     }
     this.listeners.forEach((l) => l())
@@ -174,23 +188,33 @@ export class WorkspaceStore {
         notes: [...this.notes.values()],
         items: [...this.items.values()],
         categories: [...this.categories.values()],
+        stores: [...this.stores.values()],
+        memory: [...this.memory.values()],
       })
     }, 500)
   }
 
   private async start() {
+    const gen = ++this.generation
     await loadOutbox()
-    const cached = await get<{ notes: Note[]; items: Item[]; categories?: Category[] }>(`ws:${this.workspaceId}`)
+    const cached = await get<{ notes: Note[]; items: Item[]; categories?: Category[]; stores?: Store[]; memory?: Memory[] }>(
+      `ws:${this.workspaceId}`,
+    )
     if (cached) {
       cached.notes.forEach((n) => this.notes.set(n.id, n))
       cached.items.forEach((i) => this.items.set(i.id, i))
       cached.categories?.forEach((c) => this.categories.set(c.id, c))
+      cached.stores?.forEach((c) => this.stores.set(c.id, c))
+      cached.memory?.forEach((m) => this.memory.set(m.key, m))
     }
+    // Inzwischen gestoppt (z. B. React StrictMode, schneller Workspace-Wechsel)?
+    if (gen !== this.generation) return
     // Sofort aus dem Cache anzeigen; der Server-Abgleich kann dauern (supabase-js wiederholt Netzwerkfehler)
     this.emit()
 
     this.channel = supabase
-      .channel(`ws-${this.workspaceId}`)
+      // Eindeutiger Name: supabase.channel() liefert sonst einen schon abonnierten Kanal zurück
+      .channel(`ws-${this.workspaceId}-${gen}-${Math.random().toString(36).slice(2, 8)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes', filter: `workspace_id=eq.${this.workspaceId}` }, (p) =>
         this.applyRemote('notes', p.eventType, (p.new ?? p.old) as Row, p.old as Partial<Row>),
       )
@@ -199,6 +223,9 @@ export class WorkspaceStore {
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'categories', filter: `workspace_id=eq.${this.workspaceId}` }, (p) =>
         this.applyRemote('categories', p.eventType, (p.new ?? p.old) as Row, p.old as Partial<Row>),
+      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores', filter: `workspace_id=eq.${this.workspaceId}` }, (p) =>
+        this.applyRemote('stores', p.eventType, (p.new ?? p.old) as Row, p.old as Partial<Row>),
       )
       .subscribe((status) => {
         // Nach (Wieder-)Verbindung vollständig neu laden, um verpasste Events nachzuholen
@@ -211,6 +238,7 @@ export class WorkspaceStore {
   }
 
   private stop() {
+    this.generation++
     window.removeEventListener('online', this.refresh)
     if (this.channel) void supabase.removeChannel(this.channel)
     this.channel = null
@@ -218,11 +246,13 @@ export class WorkspaceStore {
 
   refresh = async () => {
     const fail = { error: true, data: null } as const
-    const [n, i, c] = await Promise.all([
+    const [n, i, c, st, m] = await Promise.all([
       supabase.from('notes').select('*').eq('workspace_id', this.workspaceId),
       supabase.from('items').select('*').eq('workspace_id', this.workspaceId),
       supabase.from('categories').select('*').eq('workspace_id', this.workspaceId),
-    ]).catch(() => [fail, fail, fail] as const)
+      supabase.from('stores').select('*').eq('workspace_id', this.workspaceId),
+      supabase.from('item_memory').select('key, label, category_id, uses').eq('workspace_id', this.workspaceId),
+    ]).catch(() => [fail, fail, fail, fail, fail] as const)
     if (n.error || i.error || c.error) {
       this.emit()
       return
@@ -230,23 +260,32 @@ export class WorkspaceStore {
     const notes = new Map((n.data as Note[]).map((r) => [r.id, r]))
     const items = new Map((i.data as Item[]).map((r) => [r.id, r]))
     const categories = new Map((c.data as Category[]).map((r) => [r.id, r]))
+    // Läden/Gedächtnis optional, damit die App auch vor der Migration läuft
+    const stores = st.error ? this.stores : new Map((st.data as Store[]).map((r) => [r.id, r]))
+    if (!m.error) this.memory = new Map((m.data as Memory[]).map((r) => [r.key, r]))
     // Ausstehende lokale Änderungen oben drauf legen
     for (const op of outbox) {
       if (op.workspace_id !== this.workspaceId) continue
-      const map = (op.table === 'notes' ? notes : op.table === 'items' ? items : categories) as Map<string, Row>
+      const map = (op.table === 'notes' ? notes : op.table === 'items' ? items : op.table === 'stores' ? stores : categories) as Map<
+        string,
+        Row
+      >
       if (op.kind === 'delete') map.delete(op.id)
       else map.set(op.id, op.row!)
     }
     this.notes = notes
     this.items = items
     this.categories = categories
+    this.stores = stores
     this.emit()
   }
 
   private applyRemote(table: Table, event: string, row: Row, old: Partial<Row>) {
     const id = row?.id ?? old?.id
     if (!id || hasPending(id)) return
-    const map = (table === 'notes' ? this.notes : table === 'items' ? this.items : this.categories) as Map<string, Row>
+    const map = (
+      table === 'notes' ? this.notes : table === 'items' ? this.items : table === 'stores' ? this.stores : this.categories
+    ) as Map<string, Row>
     if (event === 'DELETE') {
       map.delete(id)
       if (table === 'notes') for (const it of [...this.items.values()]) if (it.note_id === id) this.items.delete(it.id)
@@ -331,6 +370,7 @@ export class WorkspaceStore {
       updated_at: now(),
     }
     this.items.set(item.id, item)
+    trackAdded(this.workspaceId, item.id, text)
     enqueue({ table: 'items', kind: 'upsert', id: item.id, workspace_id: this.workspaceId, row: item })
     if (emit) this.emit()
     return item.id
@@ -340,6 +380,8 @@ export class WorkspaceStore {
     const cur = this.items.get(id)
     if (!cur) return
     const next = { ...cur, ...patch, updated_at: now() }
+    if (patch.checked && !cur.checked) this.noteBought(next)
+    if (patch.text !== undefined) trackUpdated(id, patch.text)
     this.items.set(id, next)
     enqueue({ table: 'items', kind: 'upsert', id, workspace_id: this.workspaceId, row: next })
     this.emit()
@@ -347,6 +389,7 @@ export class WorkspaceStore {
 
   deleteItem(id: string) {
     deleteImageFiles([this.items.get(id)?.image_path])
+    trackRemoved(id)
     this.items.delete(id)
     enqueue({ table: 'items', kind: 'delete', id, workspace_id: this.workspaceId })
     this.emit()
@@ -372,9 +415,18 @@ export class WorkspaceStore {
     this.updateItem(itemId, { category_id: categoryId, needs_review: false })
     const key = normalizeKey(item.text)
     if (categoryId && key) {
+      const m = this.memory.get(key)
+      this.memory.set(key, { key, label: item.text.trim(), category_id: categoryId, uses: m?.uses ?? 0 })
       void supabase
         .from('item_memory')
-        .upsert({ workspace_id: this.workspaceId, key, category_id: categoryId, source: 'manual', updated_at: now() })
+        .upsert({
+          workspace_id: this.workspaceId,
+          key,
+          category_id: categoryId,
+          source: 'manual',
+          label: item.text.trim(),
+          updated_at: now(),
+        })
         .then(({ error }) => error && console.warn('item_memory', error))
     }
   }
@@ -412,6 +464,59 @@ export class WorkspaceStore {
     const a = list[idx].position
     this.updateCategory(id, { position: other.position })
     this.updateCategory(other.id, { position: a })
+  }
+
+  // ------------------------------------------------------------ Vorschläge
+
+  /** Abgehakt = gekauft: Häufigkeit und Schreibweise für Vorschläge merken */
+  private noteBought(item: Item) {
+    const key = normalizeKey(item.text)
+    if (!key) return
+    const label = item.text.trim()
+    const m = this.memory.get(key)
+    const category_id = item.category_id ?? m?.category_id
+    if (category_id) this.memory.set(key, { key, label, category_id, uses: (m?.uses ?? 0) + 1 })
+    void supabase
+      .rpc('note_bought', { p_workspace: this.workspaceId, p_key: key, p_label: label, p_category: item.category_id })
+      .then(({ error }) => error && console.warn('note_bought', error.message))
+  }
+
+  /** Bisher gekaufte Artikel, die zur Eingabe passen (häufigste zuerst) */
+  suggest(query: string, exclude: Set<string>, limit = 4) {
+    const q = normalizeKey(query)
+    if (q.length < 2) return []
+    const label = (m: Memory) => m.label || m.key.charAt(0).toUpperCase() + m.key.slice(1)
+    return [...this.memory.values()]
+      .filter((m) => m.key !== q && !exclude.has(m.key) && (m.key.includes(q) || label(m).toLowerCase().includes(q)))
+      .map((m) => ({ ...m, label: label(m), score: (m.key.startsWith(q) ? 1000 : 0) + m.uses }))
+      .sort((a, b) => b.score - a.score || a.label.localeCompare(b.label))
+      .slice(0, limit)
+  }
+
+  // ------------------------------------------------------------------ Läden
+
+  createStore(name: string, categoryOrder: string[]) {
+    const maxPos = Math.max(0, ...[...this.stores.values()].map((c) => c.position))
+    const st: Store = { id: crypto.randomUUID(), workspace_id: this.workspaceId, name, position: maxPos + 1, category_order: categoryOrder }
+    this.stores.set(st.id, st)
+    enqueue({ table: 'stores', kind: 'upsert', id: st.id, workspace_id: this.workspaceId, row: st })
+    this.emit()
+    return st.id
+  }
+
+  updateStore(id: string, patch: Partial<Store>) {
+    const cur = this.stores.get(id)
+    if (!cur) return
+    const next = { ...cur, ...patch }
+    this.stores.set(id, next)
+    enqueue({ table: 'stores', kind: 'upsert', id, workspace_id: this.workspaceId, row: next })
+    this.emit()
+  }
+
+  deleteStore(id: string) {
+    this.stores.delete(id)
+    enqueue({ table: 'stores', kind: 'delete', id, workspace_id: this.workspaceId })
+    this.emit()
   }
 
   /** Vom Server (Edge Function) gesetzte Werte lokal übernehmen, ohne Outbox */

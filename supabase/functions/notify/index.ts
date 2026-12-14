@@ -1,0 +1,94 @@
+// Edge Function "notify": Web-Push an die anderen Mitglieder eines Workspace.
+//
+// Secrets (Supabase Dashboard → Edge Functions → Secrets):
+//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY  (Pflicht, Schlüsselpaar passend zu src/lib/push.ts)
+//
+// Mitgliedschaft wird mit dem Token des Aufrufers geprüft (RLS). Die Abos der anderen
+// Mitglieder liest die Function mit dem Service-Role-Schlüssel, damit sie sonst niemand sieht.
+import { createClient } from 'npm:@supabase/supabase-js@2'
+import webpush from 'npm:web-push@3.6.7'
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+function message(kind: string, who: string, items: string[]) {
+  if (kind === 'shopping') {
+    const list = items[0] ? `„${items[0]}“` : 'die Liste'
+    return { title: `${who} ist im Laden 🛒`, body: `Fehlt noch was auf ${list}? Jetzt eintragen.` }
+  }
+  const body = items.join(', ')
+  return {
+    title: items.length === 1 ? `${who} hat etwas auf die Liste gesetzt` : `${who} hat ${items.length} Artikel hinzugefügt`,
+    body: body.length > 160 ? body.slice(0, 157) + '…' : body,
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  if (req.method !== 'POST') return json({ error: 'Nur POST' }, 405)
+
+  const auth = req.headers.get('Authorization')
+  if (!auth) return json({ error: 'Nicht angemeldet' }, 401)
+  const url = Deno.env.get('SUPABASE_URL')!
+  const db = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    global: { headers: { Authorization: auth } },
+    auth: { persistSession: false },
+  })
+  const { data: u } = await db.auth.getUser(auth.replace(/^Bearer\s+/i, ''))
+  const me = u?.user?.id
+  if (!me) return json({ error: 'Nicht angemeldet' }, 401)
+
+  try {
+    const body = await req.json()
+    const ws = body.workspace_id
+    const kind = body.kind === 'shopping' ? 'shopping' : 'added'
+    const items = (Array.isArray(body.items) ? body.items : [])
+      .filter((t: unknown): t is string => typeof t === 'string' && !!t.trim())
+      .slice(0, 30)
+      .map((t: string) => t.trim().slice(0, 80))
+    if (typeof ws !== 'string') return json({ error: 'workspace_id fehlt' }, 400)
+    if (kind === 'added' && items.length === 0) return json({ sent: 0 })
+
+    // Ist der Aufrufer Mitglied? (RLS)
+    const { data: mine } = await db.from('workspace_members').select('user_id').eq('workspace_id', ws).eq('user_id', me).maybeSingle()
+    if (!mine) return json({ error: 'Kein Zugriff auf diesen Workspace' }, 403)
+    const { data: profile } = await db.from('profiles').select('display_name').eq('id', me).maybeSingle()
+    const who = profile?.display_name || 'Jemand'
+
+    const pub = Deno.env.get('VAPID_PUBLIC_KEY')
+    const priv = Deno.env.get('VAPID_PRIVATE_KEY')
+    if (!pub || !priv) return json({ error: 'VAPID-Schlüssel fehlen (Supabase → Edge Functions → Secrets)' }, 500)
+    webpush.setVapidDetails('https://einkauf-lorenz.vercel.app', pub, priv)
+
+    const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
+    const { data: members } = await admin.from('workspace_members').select('user_id').eq('workspace_id', ws).neq('user_id', me)
+    const ids = (members ?? []).map((m) => m.user_id as string)
+    if (ids.length === 0) return json({ sent: 0 })
+    const { data: subs } = await admin.from('push_subscriptions').select('endpoint, p256dh, auth').in('user_id', ids)
+
+    const payload = JSON.stringify({ ...message(kind, who, items), tag: `${kind}:${ws}`, url: '/' })
+    let sent = 0
+    await Promise.all(
+      (subs ?? []).map(async (s) => {
+        try {
+          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 6 * 3600 })
+          sent++
+        } catch (e) {
+          const code = (e as { statusCode?: number }).statusCode
+          // Abo abgelaufen oder abgemeldet → entfernen
+          if (code === 404 || code === 410) await admin.from('push_subscriptions').delete().eq('endpoint', s.endpoint)
+          else console.error('push', code, (e as Error).message)
+        }
+      }),
+    )
+    return json({ sent })
+  } catch (e) {
+    console.error(e)
+    return json({ error: (e as Error).message ?? String(e) }, 500)
+  }
+})

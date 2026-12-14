@@ -38,6 +38,26 @@ function normalizeKey(text: string) {
     .trim()
 }
 
+/** Mengen zusammenführen: "2" + "1" → "3", "500 g" + "250 g" → "750 g", sonst "a + b" */
+function mergeQuantity(a: string | null, b: string | null): string | null {
+  const x = a?.trim() || null
+  const y = b?.trim() || null
+  if (!x) return y
+  if (!y || x === y && !/^\d/.test(x)) return x
+  const parse = (q: string) => {
+    const m = q.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/)
+    return m ? { n: parseFloat(m[1].replace(',', '.')), unit: m[2].trim().toLowerCase() } : null
+  }
+  const px = parse(x)
+  const py = parse(y)
+  if (px && py && px.unit === py.unit) {
+    const sum = Math.round((px.n + py.n) * 100) / 100
+    const unit = x.match(/^\d+(?:[.,]\d+)?\s*(.*)$/)![1]
+    return `${String(sum).replace('.', ',')}${unit ? ' ' + unit : ''}`
+  }
+  return `${x} + ${y}`
+}
+
 async function llm<T>(messages: unknown[], schemaName: string, schema: Record<string, unknown>): Promise<T> {
   const key = Deno.env.get('OPENROUTER_API_KEY')
   if (!key) throw new Error('OPENROUTER_API_KEY fehlt (Supabase → Edge Functions → Secrets)')
@@ -166,9 +186,10 @@ async function inbox(db: SupabaseClient, workspaceId: string, noteId: string, te
   const { data: note } = await db.from('notes').select('id').eq('id', noteId).eq('workspace_id', workspaceId).maybeSingle()
   if (!note) return json({ error: 'Liste nicht gefunden' }, 404)
 
-  const { data: existingRows } = await db.from('items').select('text, checked, position').eq('note_id', noteId)
-  const existing = (existingRows ?? []) as { text: string; checked: boolean; position: number }[]
-  const open = existing.filter((e) => !e.checked && e.text.trim()).map((e) => e.text)
+  const { data: existingRows } = await db.from('items').select('id, text, quantity, checked, position').eq('note_id', noteId)
+  const existing = (existingRows ?? []) as { id: string; text: string; quantity: string | null; checked: boolean; position: number }[]
+  const openRows = existing.filter((e) => !e.checked && e.text.trim())
+  const open = openRows.map((e) => e.text)
 
   // Gelerntes Vokabular als Orientierung (eigene Begriffe des Haushalts)
   const { data: mem } = await db
@@ -232,7 +253,11 @@ async function inbox(db: SupabaseClient, workspaceId: string, noteId: string, te
   const seen = new Set<string>()
   let pos = Math.max(0, ...existing.map((e) => e.position))
   const rows: Record<string, unknown>[] = []
-  const duplicates: { text: string; existing: string }[] = []
+  const duplicates: { text: string; existing: string; quantity: string | null }[] = []
+  const qtyUpdates = new Map<string, string | null>()
+  const findOpen = (name: string, dup: string | null) =>
+    openRows.find((r) => dup && r.text.trim().toLowerCase() === dup.trim().toLowerCase()) ??
+    openRows.find((r) => normalizeKey(r.text) === normalizeKey(dup ?? name))
   const memRows: { workspace_id: string; key: string; category_id: string }[] = []
 
   for (const it of out.items ?? []) {
@@ -242,7 +267,15 @@ async function inbox(db: SupabaseClient, workspaceId: string, noteId: string, te
     if (seen.has(key)) continue
     seen.add(key)
     if (it.duplicate_of || openKeys.has(key)) {
-      duplicates.push({ text: name, existing: it.duplicate_of ?? name })
+      // Schon auf der Liste: Menge ergänzen statt doppelt anlegen
+      const row = findOpen(name, it.duplicate_of)
+      let quantity: string | null = null
+      if (row && it.quantity?.trim()) {
+        const current = qtyUpdates.has(row.id) ? qtyUpdates.get(row.id)! : row.quantity
+        quantity = mergeQuantity(current, it.quantity)
+        qtyUpdates.set(row.id, quantity)
+      }
+      duplicates.push({ text: name, existing: row?.text ?? it.duplicate_of ?? name, quantity })
       continue
     }
     const cat = pickCategory(cats, it.category)
@@ -268,6 +301,11 @@ async function inbox(db: SupabaseClient, workspaceId: string, noteId: string, te
   if (memRows.length) {
     await db.from('item_memory').upsert(memRows, { onConflict: 'workspace_id,key', ignoreDuplicates: true })
   }
+  await Promise.all(
+    [...qtyUpdates].map(([id, quantity]) =>
+      db.from('items').update({ quantity, updated_at: new Date().toISOString() }).eq('id', id),
+    ),
+  )
 
   return json({
     added: rows.map((r) => ({ text: r.text, quantity: r.quantity, category_id: r.category_id, needs_review: r.needs_review })),
