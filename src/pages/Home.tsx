@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { CategoriesDialog } from '../components/CategoriesDialog'
 import { Drawer, type View } from '../components/Drawer'
@@ -114,6 +114,16 @@ function Board({
     else setParams({}, { replace: true })
   }, [navigate, setParams])
 
+  // Neue Liste: sofort anlegen und im Editor öffnen, erste Zeile fokussieren
+  const fresh = useRef(new Set<string>())
+  const [focusItem, setFocusItem] = useState<string | null>(null)
+  function createList() {
+    const id = store.createNote()
+    setFocusItem(store.addItem(id, ''))
+    fresh.current.add(id)
+    openNote(id)
+  }
+
   const itemsByNote = useMemo(() => {
     const m = new Map<string, Item[]>()
     for (const i of items) {
@@ -133,6 +143,20 @@ function Board({
   const pinned = visible.filter((n) => n.pinned)
   const others = visible.filter((n) => !n.pinned)
   const editing = editingId ? notes.find((n) => n.id === editingId) : undefined
+
+  // Neu angelegte Liste ohne Inhalt beim Verlassen wieder verwerfen (wie in Keep);
+  // greift bei Zurück-Pfeil, Zurück-Geste, Escape und Klick daneben
+  const prevEditing = useRef<string | null>(null)
+  useEffect(() => {
+    const prev = prevEditing.current
+    prevEditing.current = editingId
+    if (!prev || prev === editingId || !fresh.current.has(prev)) return
+    fresh.current.delete(prev)
+    const n = notes.find((x) => x.id === prev)
+    const hasText = (itemsByNote.get(prev) ?? []).some((i) => i.text.trim())
+    if (n && !n.title.trim() && !hasText) store.deleteNote(prev)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId])
 
   const card = (n: (typeof notes)[number]) => (
     <NoteCard key={n.id} note={n} items={itemsByNote.get(n.id) ?? []} store={store} onOpen={() => openNote(n.id)} />
@@ -175,7 +199,7 @@ function Board({
       </header>
 
       <main className="px-3 py-6 sm:px-6">
-        {view === 'notes' && <TakeNote store={store} />}
+        {view === 'notes' && <TakeNote onCreate={createList} />}
 
         {!ready ? (
           <p className="text-center text-ink-2">Lädt …</p>
@@ -211,6 +235,7 @@ function Board({
           categories={categories}
           stores={stores}
           store={store}
+          initialFocusId={editing.id && fresh.current.has(editing.id) ? focusItem : null}
           onClose={closeNote}
         />
       )}

@@ -16,6 +16,7 @@ export function NoteEditor({
   categories: allCategories,
   stores,
   store,
+  initialFocusId = null,
   onClose,
 }: {
   note: Note
@@ -23,9 +24,11 @@ export function NoteEditor({
   categories: Category[]
   stores: Store[]
   store: WorkspaceStore
+  /** Zeile, die beim Öffnen den Fokus bekommt (neue Liste) */
+  initialFocusId?: string | null
   onClose: () => void
 }) {
-  const [focusId, setFocusId] = useState<string | null>(null)
+  const [focusId, setFocusId] = useState<string | null>(initialFocusId)
   const [showDone, setShowDone] = useState(true)
   const [palette, setPalette] = useState(false)
   const [grouped, setGrouped] = useState(() => localStorage.getItem(GROUP_KEY) === '1')
@@ -209,8 +212,11 @@ export function NoteEditor({
                   }
                 }}
               />
-              <span className="ml-auto hidden pr-2 text-xs text-ink-2 sm:inline">
-                Bearbeitet {new Date(note.updated_at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}
+              <span
+                className="ml-auto pr-2 text-xs text-ink-3"
+                title={`Bearbeitet ${new Date(note.updated_at).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}`}
+              >
+                Erstellt {formatCreated(note.created_at)}
               </span>
               <button onClick={onClose} className="hidden rounded px-6 py-2 text-sm font-medium hover:bg-black/8 sm:block">
                 Schließen
@@ -239,6 +245,17 @@ export function NoteEditor({
       </div>
     </div>
   )
+}
+
+/** „heute, 14:32“ · „gestern, 09:10“ · „12. Dez. 2026“ */
+function formatCreated(iso: string) {
+  const d = new Date(iso)
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const diff = Math.round((day(new Date()) - day(d)) / 86_400_000)
+  const time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+  if (diff === 0) return `heute, ${time}`
+  if (diff === 1) return `gestern, ${time}`
+  return d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 function ItemRow({
