@@ -43,6 +43,7 @@ export function Home({ userId }: { userId: string }) {
     <>
       <Board
         key={active.id}
+        userId={userId}
         workspace={active}
         view={view}
         onMenu={() => setDrawer(true)}
@@ -76,7 +77,9 @@ function Board({
   onShare,
   categoriesOpen,
   onCloseCategories,
+  userId,
 }: {
+  userId: string
   workspace: Workspace
   view: View
   onMenu: () => void
@@ -152,11 +155,19 @@ function Board({
   useEffect(() => {
     const prev = prevEditing.current
     prevEditing.current = editingId
-    if (!prev || prev === editingId || !fresh.current.has(prev)) return
-    fresh.current.delete(prev)
+    if (!prev || prev === editingId) return
     const n = notes.find((x) => x.id === prev)
-    const hasText = (itemsByNote.get(prev) ?? []).some((i) => i.text.trim())
-    if (n && !n.title.trim() && !hasText) store.deleteNote(prev)
+    if (!n) return
+    const its = itemsByNote.get(prev) ?? []
+    if (fresh.current.delete(prev) && !n.title.trim() && !its.some((i) => i.text.trim())) {
+      store.deleteNote(prev)
+      return
+    }
+    // Leere Zeilen nicht behalten; nur eigene, damit eine gerade angefangene Zeile
+    // der anderen Person nicht verschwindet. Zeilen mit Bild bleiben.
+    for (const i of its) {
+      if (!i.text.trim() && !i.image_path && (!i.created_by || i.created_by === userId)) store.deleteItem(i.id)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId])
 

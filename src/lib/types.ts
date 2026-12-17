@@ -24,6 +24,8 @@ export type Item = {
   source: string
   needs_review: boolean
   image_path: string | null
+  /** vom Server gesetzt (auth.uid()); bei lokal angelegten noch leer */
+  created_by?: string | null
   created_at: string
   updated_at: string
 }
