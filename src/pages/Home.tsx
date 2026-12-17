@@ -8,6 +8,7 @@ import { NoteCard } from '../components/NoteCard'
 import { NoteEditor } from '../components/NoteEditor'
 import { ShareDialog } from '../components/ShareDialog'
 import { TakeNote } from '../components/TakeNote'
+import { UndoBar } from '../components/UndoBar'
 import { useAutoCategorize } from '../lib/ai'
 import { prefetchImages } from '../lib/images'
 import { createWorkspace, signOut, useWorkspaces } from '../lib/session'
@@ -62,6 +63,7 @@ export function Home({ userId }: { userId: string }) {
         onCategories={() => setCategoriesOpen(true)}
         onSignOut={() => void signOut()}
       />
+      <UndoBar />
       {share && <ShareDialog workspace={active} userId={userId} onClose={() => setShare(false)} onChanged={() => void reload()} />}
     </>
   )

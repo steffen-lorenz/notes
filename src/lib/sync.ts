@@ -7,6 +7,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { get, set } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
 import { deleteImageFiles } from './images'
+import { offerUndo } from './undo'
 import { normalizeKey } from './normalize'
 import { trackAdded, trackRemoved, trackUpdated } from './push'
 import { supabase } from './supabase'
@@ -14,7 +15,10 @@ import type { Category, Item, Memory, Note, Store } from './types'
 
 type Table = 'notes' | 'items' | 'categories' | 'stores'
 type Row = Note | Item | Category | Store
-type Op = { table: Table; kind: 'upsert' | 'delete'; id: string; workspace_id: string; row?: Row }
+type Op = { table: Table; kind: 'upsert' | 'delete'; id: string; workspace_id: string; row?: Row; keepCreated?: boolean }
+
+/** Gelöschte Daten, damit „Rückgängig“ sie wiederherstellen kann */
+export type Trash = { notes: Note[]; items: Item[] }
 
 // ---------------------------------------------------------------------------
 // Outbox (global, damit Änderungen auch nach Workspace-Wechsel gesendet werden)
@@ -44,8 +48,10 @@ export function hasPending(id: string) {
 function enqueue(op: Op) {
   if (op.kind === 'upsert') {
     const existing = outbox.find((o) => o.id === op.id && o.kind === 'upsert')
-    if (existing) existing.row = op.row
-    else outbox.push(op)
+    if (existing) {
+      existing.row = op.row
+      if (op.keepCreated) existing.keepCreated = true
+    } else outbox.push(op)
   } else {
     outbox = outbox.filter((o) => o.id !== op.id)
     if (op.table === 'notes') {
@@ -77,7 +83,7 @@ export async function flush() {
       const sentRow = op.row
       const { error } =
         op.kind === 'upsert'
-          ? await supabase.from(op.table).upsert(stripTimestamps(sentRow!))
+          ? await supabase.from(op.table).upsert(stripTimestamps(sentRow!, op.keepCreated))
           : await supabase.from(op.table).delete().eq('id', op.id)
       if (error) {
         if (isNetworkError(error.message)) break // später erneut versuchen
@@ -92,9 +98,10 @@ export async function flush() {
   }
 }
 
-function stripTimestamps(row: Row): Record<string, unknown> {
-  const { created_at: _c, updated_at: _u, ...rest } = row as Row & { created_at?: string; updated_at?: string }
-  return rest
+function stripTimestamps(row: Row, keepCreated = false): Record<string, unknown> {
+  const { created_at, updated_at: _u, ...rest } = row as Row & { created_at?: string; updated_at?: string }
+  // Beim Wiederherstellen das ursprüngliche Erstelldatum behalten
+  return keepCreated && created_at ? { ...rest, created_at } : rest
 }
 
 if (typeof window !== 'undefined') {
@@ -328,12 +335,39 @@ export class WorkspaceStore {
     this.emit()
   }
 
-  deleteNote(id: string) {
-    deleteImageFiles([...this.items.values()].filter((i) => i.note_id === id).map((i) => i.image_path))
+  /** Löscht eine Notiz samt Einträgen. keepImages = Bilder erst mit purge() entfernen (für „Rückgängig“) */
+  deleteNote(id: string, keepImages = false): Trash {
+    const note = this.notes.get(id)
+    const items = [...this.items.values()].filter((i) => i.note_id === id)
+    if (!keepImages) deleteImageFiles(items.map((i) => i.image_path))
     this.notes.delete(id)
-    for (const it of [...this.items.values()]) if (it.note_id === id) this.items.delete(it.id)
+    for (const it of items) {
+      trackRemoved(it.id)
+      this.items.delete(it.id)
+    }
     enqueue({ table: 'notes', kind: 'delete', id, workspace_id: this.workspaceId })
     this.emit()
+    return { notes: note ? [note] : [], items }
+  }
+
+  /** Gelöschtes wiederherstellen (gleiche IDs, ursprüngliches Erstelldatum) */
+  restore(trash: Trash) {
+    for (const n of trash.notes) {
+      this.notes.set(n.id, n)
+      enqueue({ table: 'notes', kind: 'upsert', id: n.id, workspace_id: this.workspaceId, row: n, keepCreated: true })
+    }
+    for (const i of trash.items) {
+      if (!this.notes.has(i.note_id)) continue
+      this.items.set(i.id, i)
+      enqueue({ table: 'items', kind: 'upsert', id: i.id, workspace_id: this.workspaceId, row: i, keepCreated: true })
+    }
+    this.emit()
+  }
+
+  /** Bilder endgültig löschen, wenn „Rückgängig“ nicht mehr möglich ist */
+  purge(trash: Trash) {
+    const restored = (p: string | null) => [...this.items.values()].some((i) => i.image_path === p)
+    deleteImageFiles(trash.items.map((i) => i.image_path).filter((p) => p && !restored(p)))
   }
 
   /** Neuen Eintrag anlegen; afterId = direkt hinter diesem Eintrag einfügen */
@@ -387,23 +421,38 @@ export class WorkspaceStore {
     this.emit()
   }
 
-  deleteItem(id: string) {
-    deleteImageFiles([this.items.get(id)?.image_path])
+  deleteItem(id: string, keepImages = false): Trash {
+    const it = this.items.get(id)
+    if (!keepImages) deleteImageFiles([it?.image_path])
     trackRemoved(id)
     this.items.delete(id)
     enqueue({ table: 'items', kind: 'delete', id, workspace_id: this.workspaceId })
     this.emit()
+    return { notes: [], items: it ? [it] : [] }
   }
 
-  deleteChecked(noteId: string) {
+  deleteChecked(noteId: string, keepImages = false): Trash {
+    const removed: Item[] = []
     for (const it of [...this.items.values()]) {
       if (it.note_id === noteId && it.checked) {
-        deleteImageFiles([it.image_path])
+        if (!keepImages) deleteImageFiles([it.image_path])
         this.items.delete(it.id)
+        removed.push(it)
         enqueue({ table: 'items', kind: 'delete', id: it.id, workspace_id: this.workspaceId })
       }
     }
     this.emit()
+    return { notes: [], items: removed }
+  }
+
+  /** Löschen mit „Rückgängig“-Leiste; Bilder werden erst nach Ablauf entfernt */
+  deleteWithUndo(label: string, run: () => Trash) {
+    const trash = run()
+    if (trash.notes.length + trash.items.length === 0) return
+    offerUndo(label, {
+      undo: () => this.restore(trash),
+      expire: () => this.purge(trash),
+    })
   }
 
   // ------------------------------------------------------------ Abteilungen

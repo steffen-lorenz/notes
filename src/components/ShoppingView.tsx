@@ -142,7 +142,7 @@ export function ShoppingView({
             {inCart.length > 0 && (
               <button
                 onClick={() => {
-                  store.deleteChecked(note.id)
+                  store.deleteWithUndo(`${inCart.length} abgehakte gelöscht`, () => store.deleteChecked(note.id, true))
                   onExit()
                 }}
                 className="mt-4 rounded-md bg-link px-4 py-2.5 font-medium text-white"

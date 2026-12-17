@@ -199,17 +199,25 @@ export function NoteEditor({
                 }}
               />
               {done.length > 0 && (
-                <IconButton name="sweep" label="Erledigte Elemente löschen" size={20} onClick={() => store.deleteChecked(note.id)} />
+                <IconButton
+                  name="sweep"
+                  label="Erledigte Elemente löschen"
+                  size={20}
+                  onClick={() =>
+                    store.deleteWithUndo(
+                      done.length === 1 ? '1 erledigtes Element gelöscht' : `${done.length} erledigte Elemente gelöscht`,
+                      () => store.deleteChecked(note.id, true),
+                    )
+                  }
+                />
               )}
               <IconButton
                 name="delete"
                 label="Notiz löschen"
                 size={20}
                 onClick={() => {
-                  if (confirm('Notiz löschen?')) {
-                    store.deleteNote(note.id)
-                    onClose()
-                  }
+                  store.deleteWithUndo('Liste gelöscht', () => store.deleteNote(note.id, true))
+                  onClose()
                 }}
               />
               <span
@@ -379,8 +387,9 @@ function ItemRow({
           name="close"
           label="Element löschen"
           size={18}
-          className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
-          onClick={() => store.deleteItem(item.id)}
+          // unsichtbar = auch nicht antippbar (sonst löscht ein Tipp aufs Zeilenende)
+          className="invisible group-focus-within:visible group-hover:visible"
+          onClick={() => store.deleteWithUndo(`„${item.text.trim() || 'Element'}“ gelöscht`, () => store.deleteItem(item.id, true))}
         />
       </div>
       {suggestions.length > 0 && (
