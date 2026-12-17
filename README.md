@@ -127,3 +127,15 @@ Einrichten: im SQL-Editor `supabase/migrations/20261215000000_item_images.sql` a
 3. VAPID-Schlüsselpaar als Secrets `VAPID_PUBLIC_KEY` und `VAPID_PRIVATE_KEY` hinterlegen. Der öffentliche Schlüssel
    muss zu `VAPID_PUBLIC_KEY` in `src/lib/push.ts` passen. Neues Paar erzeugen: `npx web-push generate-vapid-keys`
    (dann auch den öffentlichen Schlüssel in `push.ts` ersetzen; bestehende Abos müssen neu eingeschaltet werden).
+
+## Listentypen
+
+Jede Liste hat einen Typ (Chip unten links im Editor):
+
+- **Einkauf** (eingebaut): Supermarkt-Abteilungen, Läden, Einkaufsmodus, Vorschläge, Inbox. Kategorien ohne `list_type_id`.
+- **Checkliste**: nur abhaken, „Alle Haken entfernen“ statt Besen.
+- **Eigene Typen** (Tabelle `list_types`, z. B. „Packliste“): eigene Kategorien (`categories.list_type_id`), beim Anlegen
+  schlägt die KI Kategorien vor (`ai` Modus `suggest_categories`); KI-Einsortierung je Typ abschaltbar.
+  Das Gedächtnis (`item_memory`) nutzt für eigene Typen Schlüssel mit Präfix `<typ-id>:`.
+
+Migrationen: `20261217000000_listentyp.sql`, `20261218000000_listentypen.sql`; danach Edge Function `ai` neu deployen.

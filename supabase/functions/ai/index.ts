@@ -86,23 +86,43 @@ async function llm<T>(messages: unknown[], schemaName: string, schema: Record<st
 const categoryList = (cats: Category[]) => cats.map((c, i) => `${i + 1}. ${c.name}`).join('\n')
 const pickCategory = (cats: Category[], n: number) => cats[Math.round(n) - 1] ?? cats.find((c) => c.name === 'Sonstiges') ?? null
 
-async function loadCategories(db: SupabaseClient, workspaceId: string) {
-  const { data, error } = await db.from('categories').select('id, name, position').eq('workspace_id', workspaceId).order('position')
+/** Kategorien eines Listentyps; listTypeId null = Einkauf (Supermarkt-Abteilungen) */
+async function loadCategories(db: SupabaseClient, workspaceId: string, listTypeId: string | null = null) {
+  let q = db.from('categories').select('id, name, position').eq('workspace_id', workspaceId)
+  q = listTypeId ? q.eq('list_type_id', listTypeId) : q.is('list_type_id', null)
+  const { data, error } = await q.order('position')
   if (error) throw error
   return (data ?? []) as Category[]
 }
 
+/** Gedächtnis-Schlüssel: Einkauf ohne Präfix, eigene Typen mit "<typ-id>:" */
+const memKey = (listTypeId: string | null, key: string) => (listTypeId && key ? `${listTypeId}:${key}` : key)
+
 // ---------------------------------------------------------------------------
 // Modus "categorize": einzelne Einträge einer Abteilung zuordnen
 // ---------------------------------------------------------------------------
-async function categorize(db: SupabaseClient, workspaceId: string, items: { id: string; text: string }[]) {
-  const cats = await loadCategories(db, workspaceId)
-  if (cats.length === 0) return json({ error: 'Kein Zugriff auf diesen Workspace' }, 403)
+async function categorize(
+  db: SupabaseClient,
+  workspaceId: string,
+  items: { id: string; text: string }[],
+  listTypeId: string | null,
+) {
+  let typeName: string | null = null
+  if (listTypeId) {
+    const { data: lt } = await db.from('list_types').select('name').eq('id', listTypeId).eq('workspace_id', workspaceId).maybeSingle()
+    if (!lt) return json({ error: 'Kein Zugriff auf diesen Listentyp' }, 403)
+    typeName = lt.name as string
+  }
+  const cats = await loadCategories(db, workspaceId, listTypeId)
+  if (cats.length === 0) {
+    if (listTypeId) return json({ categorized: {} }) // Typ ohne Kategorien: nichts zu tun
+    return json({ error: 'Kein Zugriff auf diesen Workspace' }, 403)
+  }
 
   const withKey = items
     .filter((i) => typeof i.id === 'string' && typeof i.text === 'string' && i.text.trim())
     .slice(0, 50)
-    .map((i) => ({ ...i, key: normalizeKey(i.text) }))
+    .map((i) => ({ ...i, key: memKey(listTypeId, normalizeKey(i.text)) }))
 
   const { data: mem } = await db
     .from('item_memory')
@@ -123,10 +143,13 @@ async function categorize(db: SupabaseClient, workspaceId: string, items: { id: 
       [
         {
           role: 'system',
-          content:
-            'Du ordnest Einkaufsartikel den Abteilungen eines deutschen Supermarkts zu. ' +
-            'Antworte für jeden Artikel mit der Nummer der passendsten Abteilung.\n\nAbteilungen:\n' +
-            categoryList(cats),
+          content: typeName
+            ? `Du ordnest Einträge einer Liste vom Typ „${typeName}“ den Kategorien dieser Liste zu. ` +
+              'Antworte für jeden Eintrag mit der Nummer der passendsten Kategorie.\n\nKategorien:\n' +
+              categoryList(cats)
+            : 'Du ordnest Einkaufsartikel den Abteilungen eines deutschen Supermarkts zu. ' +
+              'Antworte für jeden Artikel mit der Nummer der passendsten Abteilung.\n\nAbteilungen:\n' +
+              categoryList(cats),
         },
         { role: 'user', content: JSON.stringify(unknown.map((i) => ({ id: i.id, artikel: i.text }))) },
       ],
@@ -168,6 +191,34 @@ async function categorize(db: SupabaseClient, workspaceId: string, items: { id: 
     ),
   )
   return json({ categorized: result })
+}
+
+// ---------------------------------------------------------------------------
+// Modus "suggest_categories": Kategorien für einen neuen Listentyp vorschlagen
+// ---------------------------------------------------------------------------
+async function suggestCategories(name: string) {
+  const n = name.trim().slice(0, 60)
+  if (!n) return json({ error: 'Name fehlt' }, 400)
+  const out = await llm<{ categories: string[] }>(
+    [
+      {
+        role: 'system',
+        content:
+          'Schlage für eine wiederkehrende Liste in einem deutschen Haushalt 4 bis 8 kurze Kategorien vor, ' +
+          'nach denen man die Einträge gruppiert (je 1–2 Wörter, Deutsch, sinnvolle Reihenfolge, letzte Kategorie „Sonstiges“).',
+      },
+      { role: 'user', content: `Listentyp: ${n}` },
+    ],
+    'suggest_categories',
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['categories'],
+      properties: { categories: { type: 'array', items: { type: 'string' } } },
+    },
+  )
+  const cats = [...new Set((out.categories ?? []).map((c) => String(c).trim().slice(0, 40)).filter(Boolean))].slice(0, 10)
+  return json({ categories: cats })
 }
 
 // ---------------------------------------------------------------------------
@@ -331,7 +382,11 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json()
     if (typeof body.workspace_id !== 'string') return json({ error: 'workspace_id fehlt' }, 400)
-    if (body.mode === 'categorize') return await categorize(db, body.workspace_id, Array.isArray(body.items) ? body.items : [])
+    if (body.mode === 'categorize') {
+      const lt = typeof body.list_type_id === 'string' ? body.list_type_id : null
+      return await categorize(db, body.workspace_id, Array.isArray(body.items) ? body.items : [], lt)
+    }
+    if (body.mode === 'suggest_categories') return await suggestCategories(String(body.name ?? ''))
     if (body.mode === 'inbox') {
       if (typeof body.note_id !== 'string') return json({ error: 'note_id fehlt' }, 400)
       return await inbox(db, body.workspace_id, body.note_id, String(body.text ?? ''), body.image ?? null)

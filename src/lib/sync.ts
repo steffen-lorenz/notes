@@ -11,10 +11,18 @@ import { offerUndo } from './undo'
 import { normalizeKey } from './normalize'
 import { trackAdded, trackRemoved, trackUpdated } from './push'
 import { supabase } from './supabase'
-import { isShopping, type Category, type Item, type Memory, type Note, type Store } from './types'
+import { scopeOf, type Category, type Item, type ListType, type Memory, type Note, type NoteKind, type Store } from './types'
 
-type Table = 'notes' | 'items' | 'categories' | 'stores'
-type Row = Note | Item | Category | Store
+type Table = 'notes' | 'items' | 'categories' | 'stores' | 'list_types'
+type Row = Note | Item | Category | Store | ListType
+
+const UUID_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:/
+
+/** Gedächtnis-Schlüssel: Einkauf ohne Präfix, eigene Listentypen mit "<typ-id>:" (wie in der KI-Funktion) */
+export function memKey(scope: string | null, text: string) {
+  const key = normalizeKey(text)
+  return scope && key ? `${scope}:${key}` : key
+}
 type Op = { table: Table; kind: 'upsert' | 'delete'; id: string; workspace_id: string; row?: Row; keepCreated?: boolean }
 
 /** Gelöschte Daten, damit „Rückgängig“ sie wiederherstellen kann */
@@ -142,6 +150,7 @@ export type Snapshot = {
   items: Item[]
   categories: Category[]
   stores: Store[]
+  listTypes: ListType[]
   memory: Memory[]
   ready: boolean
 }
@@ -153,9 +162,10 @@ export class WorkspaceStore {
   private items = new Map<string, Item>()
   private categories = new Map<string, Category>()
   private stores = new Map<string, Store>()
+  private listTypes = new Map<string, ListType>()
   private memory = new Map<string, Memory>()
   private listeners = new Set<() => void>()
-  private snapshot: Snapshot = { notes: [], items: [], categories: [], stores: [], memory: [], ready: false }
+  private snapshot: Snapshot = { notes: [], items: [], categories: [], stores: [], listTypes: [], memory: [], ready: false }
   private channel: RealtimeChannel | null = null
   private cacheTimer: ReturnType<typeof setTimeout> | undefined
   private refs = 0
@@ -185,6 +195,7 @@ export class WorkspaceStore {
       items: [...this.items.values()].sort(byPos),
       categories: [...this.categories.values()].sort(byPos),
       stores: [...this.stores.values()].sort(byPos),
+      listTypes: [...this.listTypes.values()].sort(byPos),
       memory: [...this.memory.values()],
       ready: true,
     }
@@ -196,6 +207,7 @@ export class WorkspaceStore {
         items: [...this.items.values()],
         categories: [...this.categories.values()],
         stores: [...this.stores.values()],
+        listTypes: [...this.listTypes.values()],
         memory: [...this.memory.values()],
       })
     }, 500)
@@ -204,14 +216,20 @@ export class WorkspaceStore {
   private async start() {
     const gen = ++this.generation
     await loadOutbox()
-    const cached = await get<{ notes: Note[]; items: Item[]; categories?: Category[]; stores?: Store[]; memory?: Memory[] }>(
-      `ws:${this.workspaceId}`,
-    )
+    const cached = await get<{
+      notes: Note[]
+      items: Item[]
+      categories?: Category[]
+      stores?: Store[]
+      listTypes?: ListType[]
+      memory?: Memory[]
+    }>(`ws:${this.workspaceId}`)
     if (cached) {
       cached.notes.forEach((n) => this.notes.set(n.id, n))
       cached.items.forEach((i) => this.items.set(i.id, i))
       cached.categories?.forEach((c) => this.categories.set(c.id, c))
       cached.stores?.forEach((c) => this.stores.set(c.id, c))
+      cached.listTypes?.forEach((c) => this.listTypes.set(c.id, c))
       cached.memory?.forEach((m) => this.memory.set(m.key, m))
     }
     // Inzwischen gestoppt (z. B. React StrictMode, schneller Workspace-Wechsel)?
@@ -234,6 +252,9 @@ export class WorkspaceStore {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'stores', filter: `workspace_id=eq.${this.workspaceId}` }, (p) =>
         this.applyRemote('stores', p.eventType, (p.new ?? p.old) as Row, p.old as Partial<Row>),
       )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'list_types', filter: `workspace_id=eq.${this.workspaceId}` }, (p) =>
+        this.applyRemote('list_types', p.eventType, (p.new ?? p.old) as Row, p.old as Partial<Row>),
+      )
       .subscribe((status) => {
         // Nach (Wieder-)Verbindung vollständig neu laden, um verpasste Events nachzuholen
         if (status === 'SUBSCRIBED') void this.refresh()
@@ -253,13 +274,14 @@ export class WorkspaceStore {
 
   refresh = async () => {
     const fail = { error: true, data: null } as const
-    const [n, i, c, st, m] = await Promise.all([
+    const [n, i, c, st, m, lt] = await Promise.all([
       supabase.from('notes').select('*').eq('workspace_id', this.workspaceId),
       supabase.from('items').select('*').eq('workspace_id', this.workspaceId),
       supabase.from('categories').select('*').eq('workspace_id', this.workspaceId),
       supabase.from('stores').select('*').eq('workspace_id', this.workspaceId),
       supabase.from('item_memory').select('key, label, category_id, uses').eq('workspace_id', this.workspaceId),
-    ]).catch(() => [fail, fail, fail, fail, fail] as const)
+      supabase.from('list_types').select('*').eq('workspace_id', this.workspaceId),
+    ]).catch(() => [fail, fail, fail, fail, fail, fail] as const)
     if (n.error || i.error || c.error) {
       this.emit()
       return
@@ -269,14 +291,22 @@ export class WorkspaceStore {
     const categories = new Map((c.data as Category[]).map((r) => [r.id, r]))
     // Läden/Gedächtnis optional, damit die App auch vor der Migration läuft
     const stores = st.error ? this.stores : new Map((st.data as Store[]).map((r) => [r.id, r]))
+    const listTypes = lt.error ? this.listTypes : new Map((lt.data as ListType[]).map((r) => [r.id, r]))
     if (!m.error) this.memory = new Map((m.data as Memory[]).map((r) => [r.key, r]))
     // Ausstehende lokale Änderungen oben drauf legen
     for (const op of outbox) {
       if (op.workspace_id !== this.workspaceId) continue
-      const map = (op.table === 'notes' ? notes : op.table === 'items' ? items : op.table === 'stores' ? stores : categories) as Map<
-        string,
-        Row
-      >
+      const map = (
+        op.table === 'notes'
+          ? notes
+          : op.table === 'items'
+            ? items
+            : op.table === 'stores'
+              ? stores
+              : op.table === 'list_types'
+                ? listTypes
+                : categories
+      ) as Map<string, Row>
       if (op.kind === 'delete') map.delete(op.id)
       else map.set(op.id, op.row!)
     }
@@ -284,6 +314,7 @@ export class WorkspaceStore {
     this.items = items
     this.categories = categories
     this.stores = stores
+    this.listTypes = listTypes
     this.emit()
   }
 
@@ -291,11 +322,20 @@ export class WorkspaceStore {
     const id = row?.id ?? old?.id
     if (!id || hasPending(id)) return
     const map = (
-      table === 'notes' ? this.notes : table === 'items' ? this.items : table === 'stores' ? this.stores : this.categories
+      table === 'notes'
+        ? this.notes
+        : table === 'items'
+          ? this.items
+          : table === 'stores'
+            ? this.stores
+            : table === 'list_types'
+              ? this.listTypes
+              : this.categories
     ) as Map<string, Row>
     if (event === 'DELETE') {
       map.delete(id)
       if (table === 'notes') for (const it of [...this.items.values()]) if (it.note_id === id) this.items.delete(it.id)
+      if (table === 'list_types') for (const c of [...this.categories.values()]) if (c.list_type_id === id) this.categories.delete(c.id)
     } else {
       map.set(id, row)
     }
@@ -415,8 +455,11 @@ export class WorkspaceStore {
     const cur = this.items.get(id)
     if (!cur) return
     const next = { ...cur, ...patch, updated_at: now() }
-    // Nur Einkäufe ins Gedächtnis (Vorschläge, Abteilungen), keine Checklisten-Punkte
-    if (patch.checked && !cur.checked && isShopping(this.notes.get(cur.note_id))) this.noteBought(next)
+    // Ins Gedächtnis (Vorschläge, Kategorien): Einkauf und eigene Typen, keine Checklisten-Punkte
+    if (patch.checked && !cur.checked) {
+      const scope = this.scopeOfNote(cur.note_id)
+      if (scope !== undefined) this.noteBought(next, scope)
+    }
     if (patch.text !== undefined) trackUpdated(id, patch.text)
     this.items.set(id, next)
     enqueue({ table: 'items', kind: 'upsert', id, workspace_id: this.workspaceId, row: next })
@@ -475,7 +518,9 @@ export class WorkspaceStore {
     const item = this.items.get(itemId)
     if (!item) return
     this.updateItem(itemId, { category_id: categoryId, needs_review: false })
-    const key = normalizeKey(item.text)
+    const scope = this.scopeOfNote(item.note_id)
+    if (scope === undefined) return
+    const key = memKey(scope, item.text)
     if (categoryId && key) {
       const m = this.memory.get(key)
       this.memory.set(key, { key, label: item.text.trim(), category_id: categoryId, uses: m?.uses ?? 0 })
@@ -493,9 +538,19 @@ export class WorkspaceStore {
     }
   }
 
-  createCategory(name: string) {
-    const maxPos = Math.max(0, ...[...this.categories.values()].map((c) => c.position))
+  /** Kategorie-Bereich einer Liste (null = Einkauf, Typ-ID, undefined = keine Kategorien) */
+  scopeOfNote(noteId: string) {
+    return scopeOf(this.notes.get(noteId), [...this.listTypes.values()])
+  }
+
+  private inScope(listTypeId: string | null) {
+    return [...this.categories.values()].filter((c) => (c.list_type_id ?? null) === listTypeId).sort((a, b) => a.position - b.position)
+  }
+
+  createCategory(name: string, listTypeId: string | null = null) {
+    const maxPos = Math.max(0, ...this.inScope(listTypeId).map((c) => c.position))
     const cat: Category = { id: crypto.randomUUID(), workspace_id: this.workspaceId, name, position: maxPos + 1 }
+    if (listTypeId) cat.list_type_id = listTypeId
     this.categories.set(cat.id, cat)
     enqueue({ table: 'categories', kind: 'upsert', id: cat.id, workspace_id: this.workspaceId, row: cat })
     this.emit()
@@ -519,7 +574,7 @@ export class WorkspaceStore {
 
   /** Abteilung um eine Stelle nach oben (-1) oder unten (+1) schieben */
   moveCategory(id: string, dir: -1 | 1) {
-    const list = [...this.categories.values()].sort((a, b) => a.position - b.position)
+    const list = this.inScope(this.categories.get(id)?.list_type_id ?? null)
     const idx = list.findIndex((c) => c.id === id)
     const other = list[idx + dir]
     if (idx < 0 || !other) return
@@ -531,8 +586,8 @@ export class WorkspaceStore {
   // ------------------------------------------------------------ Vorschläge
 
   /** Abgehakt = gekauft: Häufigkeit und Schreibweise für Vorschläge merken */
-  private noteBought(item: Item) {
-    const key = normalizeKey(item.text)
+  private noteBought(item: Item, scope: string | null) {
+    const key = memKey(scope, item.text)
     if (!key) return
     const label = item.text.trim()
     const m = this.memory.get(key)
@@ -544,15 +599,58 @@ export class WorkspaceStore {
   }
 
   /** Bisher gekaufte Artikel, die zur Eingabe passen (häufigste zuerst) */
-  suggest(query: string, exclude: Set<string>, limit = 4) {
+  suggest(query: string, exclude: Set<string>, scope: string | null = null, limit = 4) {
     const q = normalizeKey(query)
     if (q.length < 2) return []
-    const label = (m: Memory) => m.label || m.key.charAt(0).toUpperCase() + m.key.slice(1)
+    const prefix = scope ? `${scope}:` : ''
+    const bare = (m: Memory) => m.key.slice(prefix.length)
+    const label = (m: Memory) => m.label || bare(m).charAt(0).toUpperCase() + bare(m).slice(1)
     return [...this.memory.values()]
-      .filter((m) => m.key !== q && !exclude.has(m.key) && (m.key.includes(q) || label(m).toLowerCase().includes(q)))
-      .map((m) => ({ ...m, label: label(m), score: (m.key.startsWith(q) ? 1000 : 0) + m.uses }))
+      .filter((m) => (scope ? m.key.startsWith(prefix) : !UUID_PREFIX.test(m.key)))
+      .filter((m) => bare(m) !== q && !exclude.has(bare(m)) && (bare(m).includes(q) || label(m).toLowerCase().includes(q)))
+      .map((m) => ({ ...m, key: bare(m), label: label(m), score: (bare(m).startsWith(q) ? 1000 : 0) + m.uses }))
       .sort((a, b) => b.score - a.score || a.label.localeCompare(b.label))
       .slice(0, limit)
+  }
+
+  // ------------------------------------------------------------ Listentypen
+
+  createListType(name: string, icon = '📋') {
+    const maxPos = Math.max(0, ...[...this.listTypes.values()].map((t) => t.position))
+    const lt: ListType = { id: crypto.randomUUID(), workspace_id: this.workspaceId, name, icon, position: maxPos + 1, ai_sort: true }
+    this.listTypes.set(lt.id, lt)
+    enqueue({ table: 'list_types', kind: 'upsert', id: lt.id, workspace_id: this.workspaceId, row: lt })
+    this.emit()
+    return lt.id
+  }
+
+  updateListType(id: string, patch: Partial<ListType>) {
+    const cur = this.listTypes.get(id)
+    if (!cur) return
+    const next = { ...cur, ...patch }
+    this.listTypes.set(id, next)
+    enqueue({ table: 'list_types', kind: 'upsert', id, workspace_id: this.workspaceId, row: next })
+    this.emit()
+  }
+
+  /** Typ löschen: seine Kategorien fallen weg (Server: Cascade), Listen werden zu Checklisten */
+  deleteListType(id: string) {
+    this.listTypes.delete(id)
+    for (const c of [...this.categories.values()]) if (c.list_type_id === id) this.categories.delete(c.id)
+    enqueue({ table: 'list_types', kind: 'delete', id, workspace_id: this.workspaceId })
+    this.emit()
+  }
+
+  /** Typ einer Liste ändern; bei anderem Kategorie-Bereich werden die Einträge neu einsortiert */
+  setNoteType(noteId: string, choice: 'shopping' | 'checklist' | string) {
+    const before = this.scopeOfNote(noteId)
+    const patch: { kind: NoteKind; list_type_id: string | null } =
+      choice === 'shopping' || choice === 'checklist' ? { kind: choice, list_type_id: null } : { kind: 'custom', list_type_id: choice }
+    this.updateNote(noteId, patch)
+    if (this.scopeOfNote(noteId) === before) return
+    for (const it of [...this.items.values()]) {
+      if (it.note_id === noteId && (it.category_id || it.needs_review)) this.updateItem(it.id, { category_id: null, needs_review: false })
+    }
   }
 
   // ------------------------------------------------------------------ Läden

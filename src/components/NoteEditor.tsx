@@ -3,7 +3,7 @@ import { colorBg, noteColors } from '../lib/colors'
 import { normalizeKey } from '../lib/normalize'
 import { orderCategories, useActiveStore } from '../lib/stores'
 import type { WorkspaceStore } from '../lib/sync'
-import { isShopping, type Category, type Item, type Note, type NoteKind, type Store } from '../lib/types'
+import { categoriesIn, isShopping, scopeOf, type Category, type Item, type ListType, type Note, type Store } from '../lib/types'
 import { Icon, IconButton } from './icons'
 import { ItemImage } from './ItemImage'
 import { ShoppingView } from './ShoppingView'
@@ -14,16 +14,21 @@ export function NoteEditor({
   note,
   items,
   categories: allCategories,
+  listTypes,
   stores,
   store,
+  onManageTypes,
   initialFocusId = null,
   onClose,
 }: {
   note: Note
   items: Item[]
   categories: Category[]
+  listTypes: ListType[]
   stores: Store[]
   store: WorkspaceStore
+  /** Dialog „Listentypen & Kategorien“ öffnen (Typ-ID, null = Einkauf, 'new' = neuer Typ) */
+  onManageTypes: (initial: string | null) => void
   /** Zeile, die beim Öffnen den Fokus bekommt (neue Liste) */
   initialFocusId?: string | null
   onClose: () => void
@@ -34,10 +39,15 @@ export function NoteEditor({
   const [groupPref, setGroupPref] = useState(() => localStorage.getItem(GROUP_KEY) === '1')
   const [kindMenu, setKindMenu] = useState(false)
   const shoppingList = isShopping(note)
-  const grouped = groupPref && shoppingList
+  // Kategorie-Bereich: null = Einkauf, Typ-ID = eigener Typ, undefined = keine Kategorien
+  const scope = scopeOf(note, listTypes)
+  const listType = listTypes.find((t) => t.id === scope)
+  const scoped = categoriesIn(allCategories, scope)
+  const grouped = groupPref && scoped.length > 0
   const [shopping, setShopping] = useState(false)
   const [shop, setShop] = useActiveStore(store.workspaceId, stores)
-  const categories = orderCategories(allCategories, shop)
+  const categories = shoppingList ? orderCategories(scoped, shop) : scoped
+  const choice: string = shoppingList ? 'shopping' : (listType?.id ?? 'checklist')
   const open = items.filter((i) => !i.checked)
   const done = items.filter((i) => i.checked)
   const openKeys = new Set(open.map((i) => normalizeKey(i.text)))
@@ -69,7 +79,8 @@ export function NoteEditor({
       item={i}
       store={store}
       categories={grouped ? categories : null}
-      openKeys={shoppingList ? openKeys : null}
+      openKeys={scope !== undefined ? openKeys : null}
+      scope={scope ?? null}
       focus={focusId === i.id}
       onFocused={() => setFocusId(null)}
       onEnter={() => addAfter(i.id)}
@@ -118,17 +129,15 @@ export function NoteEditor({
                 placeholder="Titel"
                 className="min-w-0 flex-1 bg-transparent px-2 py-2 text-[22px] leading-7 placeholder:text-ink-3"
               />
-              {shoppingList && (
-                <>
-                  <IconButton name="cart" label="Einkaufen" onClick={() => setShopping(true)} />
-                  <IconButton
-                    name="sort"
-                    label={grouped ? 'In eingegebener Reihenfolge' : 'Nach Abteilung sortieren'}
-                    active={grouped}
-                    className={grouped ? 'bg-black/8' : ''}
-                    onClick={toggleGrouped}
-                  />
-                </>
+              {shoppingList && <IconButton name="cart" label="Einkaufen" onClick={() => setShopping(true)} />}
+              {scoped.length > 0 && (
+                <IconButton
+                  name="sort"
+                  label={grouped ? 'In eingegebener Reihenfolge' : shoppingList ? 'Nach Abteilung sortieren' : 'Nach Kategorie sortieren'}
+                  active={grouped}
+                  className={grouped ? 'bg-black/8' : ''}
+                  onClick={toggleGrouped}
+                />
               )}
               <IconButton
                 name="pin"
@@ -139,7 +148,7 @@ export function NoteEditor({
             </div>
 
             <div className="flex-1 overflow-y-auto px-2 pb-3">
-              {grouped && stores.length > 0 && (
+              {grouped && shoppingList && stores.length > 0 && (
                 <div className="flex items-center gap-2 px-2 pt-1 text-sm text-ink-2">
                   <span>Reihenfolge:</span>
                   <select
@@ -203,8 +212,12 @@ export function NoteEditor({
                 aria-label="Listentyp ändern"
                 className="mr-1 flex h-8 shrink-0 items-center gap-1 rounded-full border border-black/15 bg-white/50 pl-2 pr-1 text-xs font-medium text-ink-2 hover:bg-black/5"
               >
-                <Icon name={shoppingList ? 'cart' : 'boxChecked'} size={16} />
-                {shoppingList ? 'Einkauf' : 'Checkliste'}
+                {listType ? (
+                  <span className="text-sm leading-none">{listType.icon}</span>
+                ) : (
+                  <Icon name={shoppingList ? 'cart' : 'boxChecked'} size={16} />
+                )}
+                <span className="max-w-24 truncate">{shoppingList ? 'Einkauf' : (listType?.name ?? 'Checkliste')}</span>
                 <Icon name="expand" size={16} />
               </button>
               <IconButton
@@ -263,10 +276,15 @@ export function NoteEditor({
 
               {kindMenu && (
                 <KindMenu
-                  kind={shoppingList ? 'shopping' : 'checklist'}
-                  onPick={(kind) => {
-                    store.updateNote(note.id, { kind })
+                  choice={choice}
+                  listTypes={listTypes}
+                  onPick={(c) => {
+                    if (c !== choice) store.setNoteType(note.id, c)
                     setKindMenu(false)
+                  }}
+                  onManage={(initial) => {
+                    setKindMenu(false)
+                    onManageTypes(initial)
                   }}
                 />
               )}
@@ -295,30 +313,58 @@ export function NoteEditor({
   )
 }
 
-const KINDS: { kind: NoteKind; label: string; hint: string; icon: 'cart' | 'boxChecked' }[] = [
-  { kind: 'shopping', label: 'Einkauf', hint: 'Abteilungen, Läden, Einkaufsmodus, KI', icon: 'cart' },
-  { kind: 'checklist', label: 'Checkliste', hint: 'Nur abhaken, z. B. Packliste', icon: 'boxChecked' },
-]
-
-function KindMenu({ kind, onPick }: { kind: NoteKind; onPick: (k: NoteKind) => void }) {
+/** Auswahl des Listentyps: Einkauf, Checkliste, eigene Typen */
+function KindMenu({
+  choice,
+  listTypes,
+  onPick,
+  onManage,
+}: {
+  choice: string
+  listTypes: ListType[]
+  onPick: (c: string) => void
+  onManage: (initial: string | null) => void
+}) {
+  const entries = [
+    { id: 'shopping', label: 'Einkauf', hint: 'Abteilungen, Läden, Einkaufsmodus, KI', icon: <Icon name="cart" size={20} /> },
+    { id: 'checklist', label: 'Checkliste', hint: 'Nur abhaken, ohne Kategorien', icon: <Icon name="boxChecked" size={20} /> },
+    ...listTypes.map((t) => ({
+      id: t.id,
+      label: t.name,
+      hint: t.ai_sort ? 'Eigene Kategorien, KI sortiert ein' : 'Eigene Kategorien',
+      icon: <span className="w-5 text-center text-lg leading-none">{t.icon}</span>,
+    })),
+  ]
   return (
-    <div role="menu" className="absolute bottom-full left-2 z-10 mb-1 w-64 rounded-lg bg-white py-1 shadow-lg">
-      {KINDS.map((k) => (
+    <div role="menu" className="absolute bottom-full left-2 z-10 mb-1 max-h-[60vh] w-72 overflow-y-auto rounded-lg bg-white py-1 shadow-lg">
+      {entries.map((k) => (
         <button
-          key={k.kind}
+          key={k.id}
           role="menuitemradio"
-          aria-checked={k.kind === kind}
-          onClick={() => onPick(k.kind)}
+          aria-checked={k.id === choice}
+          onClick={() => onPick(k.id)}
           className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-black/5"
         >
-          <Icon name={k.icon} size={20} className="shrink-0 text-ink-2" />
+          <span className="flex w-5 shrink-0 justify-center text-ink-2">{k.icon}</span>
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">{k.label}</span>
+            <span className="block truncate text-sm font-medium">{k.label}</span>
             <span className="block text-xs text-ink-2">{k.hint}</span>
           </span>
-          {k.kind === kind && <Icon name="check" size={18} className="shrink-0 text-link" />}
+          {k.id === choice && <Icon name="check" size={18} className="shrink-0 text-link" />}
         </button>
       ))}
+      <div className="my-1 border-t border-line" />
+      <button onClick={() => onManage('new')} className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-black/5">
+        <Icon name="add" size={20} className="shrink-0 text-ink-2" />
+        Neuer Listentyp …
+      </button>
+      <button
+        onClick={() => onManage(choice === 'checklist' ? null : choice === 'shopping' ? null : choice)}
+        className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-black/5"
+      >
+        <Icon name="label" size={20} className="shrink-0 text-ink-2" />
+        Typen & Kategorien bearbeiten
+      </button>
     </div>
   )
 }
@@ -339,6 +385,7 @@ function ItemRow({
   store,
   categories,
   openKeys,
+  scope,
   focus,
   onFocused,
   onEnter,
@@ -350,6 +397,8 @@ function ItemRow({
   categories: Category[] | null
   /** Artikel, die schon offen auf der Liste stehen (nicht vorschlagen) */
   openKeys: Set<string> | null
+  /** Kategorie-Bereich für Vorschläge (null = Einkauf) */
+  scope?: string | null
   focus: boolean
   onFocused: () => void
   onEnter: () => void
@@ -372,8 +421,8 @@ function ItemRow({
     }
   }, [focus, onFocused])
 
-  // Vorschläge nur in Einkaufslisten (openKeys = null bei Checklisten)
-  const suggestions = editing && !item.checked && openKeys ? store.suggest(text, openKeys) : []
+  // Vorschläge aus dem Gedächtnis dieses Listentyps (openKeys = null bei Checklisten)
+  const suggestions = editing && !item.checked && openKeys ? store.suggest(text, openKeys, scope ?? null) : []
 
   function pick(label: string, categoryId: string) {
     setText(label)

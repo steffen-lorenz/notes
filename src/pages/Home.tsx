@@ -13,7 +13,7 @@ import { useAutoCategorize } from '../lib/ai'
 import { prefetchImages } from '../lib/images'
 import { createWorkspace, signOut, useWorkspaces } from '../lib/session'
 import { useOnline, usePendingCount, useWorkspace } from '../lib/sync'
-import { isShopping, type Item, type Workspace } from '../lib/types'
+import { categoriesIn, isShopping, scopeOf, type Item, type Workspace } from '../lib/types'
 
 export function Home({ userId }: { userId: string }) {
   const { workspaces, reload } = useWorkspaces(userId)
@@ -87,7 +87,9 @@ function Board({
   categoriesOpen: boolean
   onCloseCategories: () => void
 }) {
-  const { store, notes, items, categories, stores, ready } = useWorkspace(workspace.id)
+  const { store, notes, items, categories, stores, listTypes, ready } = useWorkspace(workspace.id)
+  // Dialog „Listentypen & Kategorien“ (aus dem Menü oder aus dem Editor); initial = Typ-ID, null = Einkauf, 'new'
+  const [typeDialog, setTypeDialog] = useState<{ initial: string | null; noteId?: string } | null>(null)
   const location = useLocation()
   const [inbox, setInbox] = useState<{ text: string } | null>(null)
   const [query, setQuery] = useState('')
@@ -97,9 +99,19 @@ function Board({
   const pending = usePendingCount()
 
   // KI-Einsortierung nur für Einkaufslisten
-  const shoppingIds = useMemo(() => new Set(notes.filter(isShopping).map((n) => n.id)), [notes])
-  const shoppingItems = useMemo(() => items.filter((i) => shoppingIds.has(i.note_id)), [items, shoppingIds])
-  useAutoCategorize(store, shoppingItems, online)
+  // KI-Einsortierung: Einkauf und eigene Typen (wenn KI-Sortierung an), keine Checklisten
+  const noteById = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes])
+  const scopeOfItem = useCallback(
+    (i: Item) => {
+      const s = scopeOf(noteById.get(i.note_id), listTypes)
+      if (s && !listTypes.find((t) => t.id === s)?.ai_sort) return undefined
+      // Typ ohne Kategorien (z. B. KI-Vorschläge laufen noch): erst später versuchen
+      if (s && !categories.some((c) => c.list_type_id === s)) return undefined
+      return s
+    },
+    [noteById, listTypes, categories],
+  )
+  useAutoCategorize(store, items, online, scopeOfItem)
 
   // Bilder vorab laden, damit sie im Laden auch ohne Empfang da sind
   useEffect(() => {
@@ -175,7 +187,7 @@ function Board({
   }, [editingId])
 
   const card = (n: (typeof notes)[number]) => (
-    <NoteCard key={n.id} note={n} items={itemsByNote.get(n.id) ?? []} store={store} onOpen={() => openNote(n.id)} />
+    <NoteCard key={n.id} note={n} items={itemsByNote.get(n.id) ?? []} listTypes={listTypes} store={store} onOpen={() => openNote(n.id)} />
   )
 
   return (
@@ -249,8 +261,10 @@ function Board({
           note={editing}
           items={itemsByNote.get(editing.id) ?? []}
           categories={categories}
+          listTypes={listTypes}
           stores={stores}
           store={store}
+          onManageTypes={(initial) => setTypeDialog({ initial, noteId: editing.id })}
           initialFocusId={editing.id && fresh.current.has(editing.id) ? focusItem : null}
           onClose={closeNote}
         />
@@ -260,7 +274,7 @@ function Board({
           store={store}
           notes={notes.filter(isShopping)}
           items={items}
-          categories={categories}
+          categories={categoriesIn(categories, null)}
           initialText={inbox.text}
           onClose={() => setInbox(null)}
           onOpenNote={(id) => {
@@ -269,7 +283,21 @@ function Board({
           }}
         />
       )}
-      {categoriesOpen && <CategoriesDialog categories={categories} stores={stores} store={store} onClose={onCloseCategories} />}
+      {(categoriesOpen || typeDialog) && (
+        <CategoriesDialog
+          categories={categories}
+          listTypes={listTypes}
+          stores={stores}
+          store={store}
+          initialType={typeDialog?.initial ?? null}
+          // Aus einer Liste heraus angelegt → die Liste bekommt gleich den neuen Typ
+          onTypeCreated={(id) => typeDialog?.noteId && store.setNoteType(typeDialog.noteId, id)}
+          onClose={() => {
+            setTypeDialog(null)
+            onCloseCategories()
+          }}
+        />
+      )}
     </div>
   )
 }

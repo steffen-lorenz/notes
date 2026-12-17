@@ -89,7 +89,7 @@ export function Drawer({
         )}
 
         <div className="my-2 border-t border-line" />
-        {activeId && <Entry icon="label" label="Abteilungen" onClick={() => (onCategories(), onClose())} />}
+        {activeId && <Entry icon="label" label="Listentypen & Kategorien" onClick={() => (onCategories(), onClose())} />}
         {activeId && <Entry icon="personAdd" label="Workspace teilen" onClick={() => (onShare(), onClose())} />}
         {push !== 'unsupported' && (
           <Entry

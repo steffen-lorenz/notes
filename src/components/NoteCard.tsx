@@ -1,11 +1,25 @@
 import { colorBg } from '../lib/colors'
 import type { WorkspaceStore } from '../lib/sync'
-import { isShopping, type Item, type Note } from '../lib/types'
+import { isShopping, scopeOf, type Item, type ListType, type Note } from '../lib/types'
 import { Icon, IconButton } from './icons'
 
 const PREVIEW = 10
 
-export function NoteCard({ note, items, store, onOpen }: { note: Note; items: Item[]; store: WorkspaceStore; onOpen: () => void }) {
+export function NoteCard({
+  note,
+  items,
+  listTypes,
+  store,
+  onOpen,
+}: {
+  note: Note
+  items: Item[]
+  listTypes: ListType[]
+  store: WorkspaceStore
+  onOpen: () => void
+}) {
+  const scope = scopeOf(note, listTypes)
+  const listType = scope ? listTypes.find((t) => t.id === scope) : undefined
   const open = items.filter((i) => !i.checked)
   const done = items.length - open.length
   const bg = colorBg(note.color)
@@ -58,8 +72,8 @@ export function NoteCard({ note, items, store, onOpen }: { note: Note; items: It
             </span>
           )}
           {!isShopping(note) && (
-            <span title="Checkliste" className="ml-auto text-ink-3">
-              <Icon name="boxChecked" size={16} />
+            <span title={listType?.name ?? 'Checkliste'} className="ml-auto text-ink-3">
+              {listType ? <span className="text-sm">{listType.icon}</span> : <Icon name="boxChecked" size={16} />}
             </span>
           )}
         </div>

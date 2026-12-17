@@ -20,10 +20,16 @@ async function invokeAi<T>(body: Record<string, unknown>): Promise<T> {
 const RETRY_AFTER = 5 * 60_000
 
 /**
- * Ordnet neue Einträge ohne Abteilung automatisch zu.
+ * Ordnet neue Einträge ohne Kategorie automatisch zu.
  * Wartet, bis ein Eintrag gespeichert ist und 1,5 s nicht mehr bearbeitet wurde.
+ * scopeOf: null = Einkauf, Typ-ID = eigener Listentyp, undefined = nicht einsortieren
  */
-export function useAutoCategorize(store: WorkspaceStore, items: Item[], online: boolean) {
+export function useAutoCategorize(
+  store: WorkspaceStore,
+  items: Item[],
+  online: boolean,
+  scopeOf: (item: Item) => string | null | undefined,
+) {
   const attempted = useRef(new Map<string, number>())
   const pending = usePendingCount()
 
@@ -36,6 +42,7 @@ export function useAutoCategorize(store: WorkspaceStore, items: Item[], online: 
           (i) =>
             !i.category_id &&
             !i.checked &&
+            scopeOf(i) !== undefined &&
             i.text.trim().length > 1 &&
             !hasPending(i.id) &&
             now - Date.parse(i.updated_at) > 1500 &&
@@ -44,24 +51,39 @@ export function useAutoCategorize(store: WorkspaceStore, items: Item[], online: 
         .slice(0, 30)
       if (candidates.length === 0) return
       candidates.forEach((c) => attempted.current.set(c.id, now))
-      try {
-        const res = await invokeAi<{ categorized: Record<string, string> }>({
-          mode: 'categorize',
-          workspace_id: store.workspaceId,
-          items: candidates.map((c) => ({ id: c.id, text: c.text })),
-        })
-        for (const [id, category_id] of Object.entries(res.categorized ?? {})) store.applyServerItemPatch(id, { category_id })
-      } catch (e) {
-        console.warn('Einsortieren fehlgeschlagen:', (e as Error).message)
+      // Je Listentyp eine Anfrage (andere Kategorien)
+      const byScope = new Map<string | null, Item[]>()
+      for (const c of candidates) {
+        const s = scopeOf(c) as string | null
+        byScope.set(s, [...(byScope.get(s) ?? []), c])
+      }
+      for (const [scope, group] of byScope) {
+        try {
+          const res = await invokeAi<{ categorized: Record<string, string> }>({
+            mode: 'categorize',
+            workspace_id: store.workspaceId,
+            ...(scope ? { list_type_id: scope } : {}),
+            items: group.map((c) => ({ id: c.id, text: c.text })),
+          })
+          for (const [id, category_id] of Object.entries(res.categorized ?? {})) store.applyServerItemPatch(id, { category_id })
+        } catch (e) {
+          console.warn('Einsortieren fehlgeschlagen:', (e as Error).message)
+        }
       }
     }, 2500)
     return () => clearTimeout(timer)
-  }, [items, online, pending, store])
+  }, [items, online, pending, store, scopeOf])
 }
 
 export type InboxResult = {
   added: { text: string; quantity: string | null; category_id: string | null; needs_review: boolean }[]
   duplicates: { text: string; existing: string; quantity: string | null }[]
+}
+
+/** KI schlägt Kategorien für einen neuen Listentyp vor */
+export async function suggestCategories(name: string) {
+  const res = await invokeAi<{ categories: string[] }>({ mode: 'suggest_categories', workspace_id: '-', name })
+  return res.categories ?? []
 }
 
 export function sendToInbox(workspaceId: string, noteId: string, text: string, image: string | null) {
