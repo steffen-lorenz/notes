@@ -13,7 +13,7 @@ import { useAutoCategorize } from '../lib/ai'
 import { prefetchImages } from '../lib/images'
 import { createWorkspace, signOut, useWorkspaces } from '../lib/session'
 import { useOnline, usePendingCount, useWorkspace } from '../lib/sync'
-import type { Item, Workspace } from '../lib/types'
+import { isShopping, type Item, type Workspace } from '../lib/types'
 
 export function Home({ userId }: { userId: string }) {
   const { workspaces, reload } = useWorkspaces(userId)
@@ -96,7 +96,10 @@ function Board({
   const online = useOnline()
   const pending = usePendingCount()
 
-  useAutoCategorize(store, items, online)
+  // KI-Einsortierung nur für Einkaufslisten
+  const shoppingIds = useMemo(() => new Set(notes.filter(isShopping).map((n) => n.id)), [notes])
+  const shoppingItems = useMemo(() => items.filter((i) => shoppingIds.has(i.note_id)), [items, shoppingIds])
+  useAutoCategorize(store, shoppingItems, online)
 
   // Bilder vorab laden, damit sie im Laden auch ohne Empfang da sind
   useEffect(() => {
@@ -255,7 +258,7 @@ function Board({
       {inbox && (
         <InboxDialog
           store={store}
-          notes={notes}
+          notes={notes.filter(isShopping)}
           items={items}
           categories={categories}
           initialText={inbox.text}

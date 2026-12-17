@@ -1,5 +1,10 @@
 export type Workspace = { id: string; name: string; role: 'owner' | 'member' }
 
+/** Einkauf = Abteilungen, Läden, Einkaufsmodus, KI · Checkliste = nur abhaken */
+export type NoteKind = 'shopping' | 'checklist'
+
+export const isShopping = (n: { kind?: NoteKind } | undefined) => n?.kind !== 'checklist'
+
 export type Note = {
   id: string
   workspace_id: string
@@ -8,6 +13,8 @@ export type Note = {
   pinned: boolean
   archived: boolean
   position: number
+  /** Listentyp; fehlt bei alten Cache-Einträgen → Einkauf */
+  kind?: NoteKind
   created_at: string
   updated_at: string
 }

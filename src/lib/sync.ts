@@ -11,7 +11,7 @@ import { offerUndo } from './undo'
 import { normalizeKey } from './normalize'
 import { trackAdded, trackRemoved, trackUpdated } from './push'
 import { supabase } from './supabase'
-import type { Category, Item, Memory, Note, Store } from './types'
+import { isShopping, type Category, type Item, type Memory, type Note, type Store } from './types'
 
 type Table = 'notes' | 'items' | 'categories' | 'stores'
 type Row = Note | Item | Category | Store
@@ -314,6 +314,7 @@ export class WorkspaceStore {
       color: 'default',
       pinned: false,
       archived: false,
+      kind: 'shopping',
       position: maxPos + 1,
       created_at: now(),
       updated_at: now(),
@@ -414,7 +415,8 @@ export class WorkspaceStore {
     const cur = this.items.get(id)
     if (!cur) return
     const next = { ...cur, ...patch, updated_at: now() }
-    if (patch.checked && !cur.checked) this.noteBought(next)
+    // Nur Einkäufe ins Gedächtnis (Vorschläge, Abteilungen), keine Checklisten-Punkte
+    if (patch.checked && !cur.checked && isShopping(this.notes.get(cur.note_id))) this.noteBought(next)
     if (patch.text !== undefined) trackUpdated(id, patch.text)
     this.items.set(id, next)
     enqueue({ table: 'items', kind: 'upsert', id, workspace_id: this.workspaceId, row: next })
@@ -443,6 +445,17 @@ export class WorkspaceStore {
     }
     this.emit()
     return { notes: [], items: removed }
+  }
+
+  /** Alle Haken entfernen (wiederkehrende Checklisten), mit „Rückgängig“ */
+  uncheckAll(noteId: string) {
+    const ids = [...this.items.values()].filter((i) => i.note_id === noteId && i.checked).map((i) => i.id)
+    if (ids.length === 0) return
+    for (const id of ids) this.updateItem(id, { checked: false })
+    offerUndo(ids.length === 1 ? '1 Haken entfernt' : `${ids.length} Haken entfernt`, {
+      undo: () => ids.forEach((id) => this.updateItem(id, { checked: true })),
+      expire: () => {},
+    })
   }
 
   /** Löschen mit „Rückgängig“-Leiste; Bilder werden erst nach Ablauf entfernt */

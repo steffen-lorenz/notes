@@ -1,6 +1,6 @@
 import { colorBg } from '../lib/colors'
 import type { WorkspaceStore } from '../lib/sync'
-import type { Item, Note } from '../lib/types'
+import { isShopping, type Item, type Note } from '../lib/types'
 import { Icon, IconButton } from './icons'
 
 const PREVIEW = 10
@@ -50,10 +50,19 @@ export function NoteCard({ note, items, store, onOpen }: { note: Note; items: It
         ))}
       </ul>
       {open.length > PREVIEW && <p className="pl-7 text-sm text-ink-2">…</p>}
-      {done > 0 && (
-        <p className="mt-1 pl-1 text-sm text-ink-2">
-          + {done} erledigte{done === 1 ? 's' : ''} Element{done === 1 ? '' : 'e'}
-        </p>
+      {(done > 0 || !isShopping(note)) && (
+        <div className="mt-1 flex items-center gap-2 pl-1 text-sm text-ink-2">
+          {done > 0 && (
+            <span className="flex-1">
+              + {done} erledigte{done === 1 ? 's' : ''} Element{done === 1 ? '' : 'e'}
+            </span>
+          )}
+          {!isShopping(note) && (
+            <span title="Checkliste" className="ml-auto text-ink-3">
+              <Icon name="boxChecked" size={16} />
+            </span>
+          )}
+        </div>
       )}
     </article>
   )

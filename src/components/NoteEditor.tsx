@@ -3,7 +3,7 @@ import { colorBg, noteColors } from '../lib/colors'
 import { normalizeKey } from '../lib/normalize'
 import { orderCategories, useActiveStore } from '../lib/stores'
 import type { WorkspaceStore } from '../lib/sync'
-import type { Category, Item, Note, Store } from '../lib/types'
+import { isShopping, type Category, type Item, type Note, type NoteKind, type Store } from '../lib/types'
 import { Icon, IconButton } from './icons'
 import { ItemImage } from './ItemImage'
 import { ShoppingView } from './ShoppingView'
@@ -31,7 +31,10 @@ export function NoteEditor({
   const [focusId, setFocusId] = useState<string | null>(initialFocusId)
   const [showDone, setShowDone] = useState(true)
   const [palette, setPalette] = useState(false)
-  const [grouped, setGrouped] = useState(() => localStorage.getItem(GROUP_KEY) === '1')
+  const [groupPref, setGroupPref] = useState(() => localStorage.getItem(GROUP_KEY) === '1')
+  const [kindMenu, setKindMenu] = useState(false)
+  const shoppingList = isShopping(note)
+  const grouped = groupPref && shoppingList
   const [shopping, setShopping] = useState(false)
   const [shop, setShop] = useActiveStore(store.workspaceId, stores)
   const categories = orderCategories(allCategories, shop)
@@ -46,8 +49,8 @@ export function NoteEditor({
   }, [onClose])
 
   function toggleGrouped() {
-    localStorage.setItem(GROUP_KEY, grouped ? '0' : '1')
-    setGrouped(!grouped)
+    localStorage.setItem(GROUP_KEY, groupPref ? '0' : '1')
+    setGroupPref(!groupPref)
   }
 
   function addAfter(afterId?: string) {
@@ -66,7 +69,7 @@ export function NoteEditor({
       item={i}
       store={store}
       categories={grouped ? categories : null}
-      openKeys={openKeys}
+      openKeys={shoppingList ? openKeys : null}
       focus={focusId === i.id}
       onFocused={() => setFocusId(null)}
       onEnter={() => addAfter(i.id)}
@@ -115,14 +118,18 @@ export function NoteEditor({
                 placeholder="Titel"
                 className="min-w-0 flex-1 bg-transparent px-2 py-2 text-[22px] leading-7 placeholder:text-ink-3"
               />
-              <IconButton name="cart" label="Einkaufen" onClick={() => setShopping(true)} />
-              <IconButton
-                name="sort"
-                label={grouped ? 'In eingegebener Reihenfolge' : 'Nach Abteilung sortieren'}
-                active={grouped}
-                className={grouped ? 'bg-black/8' : ''}
-                onClick={toggleGrouped}
-              />
+              {shoppingList && (
+                <>
+                  <IconButton name="cart" label="Einkaufen" onClick={() => setShopping(true)} />
+                  <IconButton
+                    name="sort"
+                    label={grouped ? 'In eingegebener Reihenfolge' : 'Nach Abteilung sortieren'}
+                    active={grouped}
+                    className={grouped ? 'bg-black/8' : ''}
+                    onClick={toggleGrouped}
+                  />
+                </>
+              )}
               <IconButton
                 name="pin"
                 label={note.pinned ? 'Loslösen' : 'Anheften'}
@@ -188,7 +195,27 @@ export function NoteEditor({
             </div>
 
             <div className="relative flex items-center gap-0.5 px-2 py-1.5">
-              <IconButton name="palette" label="Hintergrund" size={20} onClick={() => setPalette(!palette)} />
+              <button
+                onClick={() => {
+                  setKindMenu(!kindMenu)
+                  setPalette(false)
+                }}
+                aria-label="Listentyp ändern"
+                className="mr-1 flex h-8 shrink-0 items-center gap-1 rounded-full border border-black/15 bg-white/50 pl-2 pr-1 text-xs font-medium text-ink-2 hover:bg-black/5"
+              >
+                <Icon name={shoppingList ? 'cart' : 'boxChecked'} size={16} />
+                {shoppingList ? 'Einkauf' : 'Checkliste'}
+                <Icon name="expand" size={16} />
+              </button>
+              <IconButton
+                name="palette"
+                label="Hintergrund"
+                size={20}
+                onClick={() => {
+                  setPalette(!palette)
+                  setKindMenu(false)
+                }}
+              />
               <IconButton
                 name={note.archived ? 'unarchive' : 'archive'}
                 label={note.archived ? 'Aus Archiv holen' : 'Archivieren'}
@@ -198,7 +225,10 @@ export function NoteEditor({
                   onClose()
                 }}
               />
-              {done.length > 0 && (
+              {done.length > 0 && !shoppingList && (
+                <IconButton name="replay" label="Alle Haken entfernen" size={20} onClick={() => store.uncheckAll(note.id)} />
+              )}
+              {done.length > 0 && shoppingList && (
                 <IconButton
                   name="sweep"
                   label="Erledigte Elemente löschen"
@@ -221,15 +251,25 @@ export function NoteEditor({
                 }}
               />
               <span
-                className="ml-auto pr-2 text-xs text-ink-3"
+                className="ml-auto min-w-0 truncate pr-2 text-xs text-ink-3"
                 title={`Bearbeitet ${new Date(note.updated_at).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}`}
               >
-                Erstellt {formatCreated(note.created_at)}
+                <span className="hidden sm:inline">Erstellt </span>
+                {formatCreated(note.created_at)}
               </span>
               <button onClick={onClose} className="hidden rounded px-6 py-2 text-sm font-medium hover:bg-black/8 sm:block">
                 Schließen
               </button>
 
+              {kindMenu && (
+                <KindMenu
+                  kind={shoppingList ? 'shopping' : 'checklist'}
+                  onPick={(kind) => {
+                    store.updateNote(note.id, { kind })
+                    setKindMenu(false)
+                  }}
+                />
+              )}
               {palette && (
                 <div className="absolute bottom-full left-2 mb-1 flex max-w-[calc(100vw-1rem)] flex-wrap gap-1 rounded-lg bg-white p-2 shadow-lg">
                   {noteColors.map((c) => (
@@ -251,6 +291,34 @@ export function NoteEditor({
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+const KINDS: { kind: NoteKind; label: string; hint: string; icon: 'cart' | 'boxChecked' }[] = [
+  { kind: 'shopping', label: 'Einkauf', hint: 'Abteilungen, Läden, Einkaufsmodus, KI', icon: 'cart' },
+  { kind: 'checklist', label: 'Checkliste', hint: 'Nur abhaken, z. B. Packliste', icon: 'boxChecked' },
+]
+
+function KindMenu({ kind, onPick }: { kind: NoteKind; onPick: (k: NoteKind) => void }) {
+  return (
+    <div role="menu" className="absolute bottom-full left-2 z-10 mb-1 w-64 rounded-lg bg-white py-1 shadow-lg">
+      {KINDS.map((k) => (
+        <button
+          key={k.kind}
+          role="menuitemradio"
+          aria-checked={k.kind === kind}
+          onClick={() => onPick(k.kind)}
+          className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-black/5"
+        >
+          <Icon name={k.icon} size={20} className="shrink-0 text-ink-2" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">{k.label}</span>
+            <span className="block text-xs text-ink-2">{k.hint}</span>
+          </span>
+          {k.kind === kind && <Icon name="check" size={18} className="shrink-0 text-link" />}
+        </button>
+      ))}
     </div>
   )
 }
@@ -281,7 +349,7 @@ function ItemRow({
   /** gesetzt = Abteilungsauswahl anzeigen */
   categories: Category[] | null
   /** Artikel, die schon offen auf der Liste stehen (nicht vorschlagen) */
-  openKeys: Set<string>
+  openKeys: Set<string> | null
   focus: boolean
   onFocused: () => void
   onEnter: () => void
@@ -304,7 +372,8 @@ function ItemRow({
     }
   }, [focus, onFocused])
 
-  const suggestions = editing && !item.checked ? store.suggest(text, openKeys) : []
+  // Vorschläge nur in Einkaufslisten (openKeys = null bei Checklisten)
+  const suggestions = editing && !item.checked && openKeys ? store.suggest(text, openKeys) : []
 
   function pick(label: string, categoryId: string) {
     setText(label)
