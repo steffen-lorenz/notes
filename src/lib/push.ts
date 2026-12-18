@@ -70,12 +70,38 @@ export async function disablePush() {
   await readState()
 }
 
-export type NotifyKind = 'added' | 'shopping' | 'new_list'
+export type NotifyKind = 'added' | 'shopping' | 'new_list' | 'test'
+
+export type PushDevice = { name: string; thisDevice: boolean; ok: boolean; status?: number; error?: string }
 
 /** Andere Mitglieder des Workspace benachrichtigen (best effort) */
-export async function notify(workspaceId: string, kind: NotifyKind, items: string[] = [], title?: string) {
-  const { error } = await supabase.functions.invoke('notify', { body: { workspace_id: workspaceId, kind, items, title } })
-  if (error) throw error
+export async function notify(workspaceId: string, kind: NotifyKind, items: string[] = [], title?: string, endpoint?: string) {
+  const { data } = await supabase.auth.getSession()
+  const token = data.session?.access_token
+  if (!token) throw new Error('Nicht angemeldet')
+  // keepalive: Anfrage läuft weiter, auch wenn die App gerade in den Hintergrund geht
+  const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/notify`, {
+    method: 'POST',
+    keepalive: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+    },
+    body: JSON.stringify({ workspace_id: workspaceId, kind, items, title, endpoint }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error || `Fehler ${res.status}`)
+  return body as { sent: number; devices?: PushDevice[] }
+}
+
+/** Test: an alle Geräte im Workspace (auch dieses) senden und Ergebnis je Gerät liefern */
+export async function testPush(workspaceId: string) {
+  const reg = await navigator.serviceWorker.getRegistration()
+  const sub = await reg?.pushManager.getSubscription()
+  const res = await notify(workspaceId, 'test', [], undefined, sub?.endpoint)
+  const devices = res.devices ?? []
+  return { devices, thisRegistered: !!sub && devices.some((d) => d.thisDevice), thisSubscribed: !!sub }
 }
 
 // ---------------------------------------------------------------------------

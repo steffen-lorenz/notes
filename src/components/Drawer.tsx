@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { disablePush, enablePush, usePushState } from '../lib/push'
+import { disablePush, enablePush, testPush, usePushState, type PushDevice } from '../lib/push'
 import type { Workspace } from '../lib/types'
 import { Icon, type IconName } from './icons'
 
@@ -33,6 +33,31 @@ export function Drawer({
   const [newName, setNewName] = useState<string | null>(null)
   const push = usePushState()
   const [pushBusy, setPushBusy] = useState(false)
+
+  const [test, setTest] = useState<{ busy?: boolean; lines?: string[]; error?: string } | null>(null)
+
+  async function runTest() {
+    if (!activeId) return
+    setTest({ busy: true })
+    try {
+      let r = await testPush(activeId)
+      let repaired = false
+      // Gerät hat ein Abo, das auf dem Server fehlt → neu eintragen und nochmal testen
+      if (r.thisSubscribed && !r.thisRegistered) {
+        await enablePush()
+        r = await testPush(activeId)
+        repaired = true
+      }
+      const line = (d: PushDevice) =>
+        `${d.ok ? '✅' : '❌'} ${d.name}${d.thisDevice ? ' (dieses Gerät)' : ''}${d.ok ? '' : `: ${d.status ?? ''} ${d.error ?? ''}`}`
+      const lines = r.devices.length ? r.devices.map(line) : ['Keine Geräte angemeldet.']
+      if (repaired) lines.unshift('Dieses Gerät war nicht mehr angemeldet und wurde neu eingetragen.')
+      else if (!r.thisSubscribed) lines.unshift('Dieses Gerät ist nicht angemeldet: Benachrichtigungen einschalten.')
+      setTest({ lines })
+    } catch (e) {
+      setTest({ error: (e as Error).message })
+    }
+  }
 
   async function togglePush() {
     setPushBusy(true)
@@ -107,6 +132,15 @@ export function Drawer({
               push === 'denied' ? alert('Benachrichtigungen sind in den Browser-/App-Einstellungen blockiert.') : void togglePush()
             }
           />
+        )}
+        {push !== 'unsupported' && activeId && (
+          <Entry icon="bell" label={test?.busy ? 'Test läuft …' : 'Test-Benachrichtigung senden'} onClick={() => void runTest()} />
+        )}
+        {test && !test.busy && (
+          <div className="mx-6 mb-2 rounded-lg bg-[#f1f3f4] p-3 text-xs text-ink-2">
+            {test.error ? <div className="text-red-700">Fehler: {test.error}</div> : test.lines?.map((l, i) => <div key={i}>{l}</div>)}
+            <div className="mt-1 text-ink-3">Geht an alle angemeldeten Geräte im Workspace.</div>
+          </div>
         )}
         <Entry icon="logout" label="Abmelden" onClick={onSignOut} />
       </nav>
