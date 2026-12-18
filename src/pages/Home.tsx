@@ -265,6 +265,7 @@ function Board({
           stores={stores}
           store={store}
           onManageTypes={(initial) => setTypeDialog({ initial, noteId: editing.id })}
+          onDuplicate={(id) => setParams({ note: id }, { replace: true })}
           initialFocusId={editing.id && fresh.current.has(editing.id) ? focusItem : null}
           onClose={closeNote}
         />

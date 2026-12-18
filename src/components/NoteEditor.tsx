@@ -18,6 +18,7 @@ export function NoteEditor({
   stores,
   store,
   onManageTypes,
+  onDuplicate,
   initialFocusId = null,
   onClose,
 }: {
@@ -29,6 +30,7 @@ export function NoteEditor({
   store: WorkspaceStore
   /** Dialog „Listentypen & Kategorien“ öffnen (Typ-ID, null = Einkauf, 'new' = neuer Typ) */
   onManageTypes: (initial: string | null) => void
+  onDuplicate: (id: string) => void
   /** Zeile, die beim Öffnen den Fokus bekommt (neue Liste) */
   initialFocusId?: string | null
   onClose: () => void
@@ -236,6 +238,15 @@ export function NoteEditor({
                 onClick={() => {
                   store.updateNote(note.id, { archived: !note.archived, pinned: false })
                   onClose()
+                }}
+              />
+              <IconButton
+                name="copy"
+                label="Liste kopieren"
+                size={20}
+                onClick={() => {
+                  const id = store.duplicateNote(note.id)
+                  if (id) onDuplicate(id)
                 }}
               />
               {done.length > 0 && !shoppingList && (

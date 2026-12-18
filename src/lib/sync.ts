@@ -436,7 +436,20 @@ export class WorkspaceStore {
     return id
   }
 
-  private insertItem(noteId: string, text: string, position: number, emit: boolean) {
+  /** Liste kopieren: Titel, Farbe, Typ und Einträge (ohne Haken, ohne Bilder); liefert die neue ID */
+  duplicateNote(id: string) {
+    const src = this.notes.get(id)
+    if (!src) return null
+    const newId = this.createNote({ title: src.title, color: src.color, kind: src.kind, list_type_id: src.list_type_id ?? null })
+    const its = [...this.items.values()].filter((i) => i.note_id === id && i.text.trim()).sort((a, b) => a.position - b.position)
+    its.forEach((i, idx) =>
+      this.insertItem(newId, i.text, idx + 1, false, { quantity: i.quantity, category_id: i.category_id, needs_review: i.needs_review }),
+    )
+    this.emit()
+    return newId
+  }
+
+  private insertItem(noteId: string, text: string, position: number, emit: boolean, extra: Partial<Item> = {}) {
     const item: Item = {
       id: crypto.randomUUID(),
       note_id: noteId,
@@ -451,6 +464,7 @@ export class WorkspaceStore {
       image_path: null,
       created_at: now(),
       updated_at: now(),
+      ...extra,
     }
     this.items.set(item.id, item)
     trackAdded(this.workspaceId, item.id, text, noteId)
