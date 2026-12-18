@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { resizeImage, sendToInbox, type InboxResult } from '../lib/ai'
-import { notify } from '../lib/push'
+import { forgetNewNote, notify } from '../lib/push'
 import { flush, hasPending, useOnline, type WorkspaceStore } from '../lib/sync'
 import type { Category, Item, Note } from '../lib/types'
 import { Icon, IconButton } from './icons'
@@ -65,18 +65,23 @@ export function InboxDialog({
     setError(null)
     try {
       let noteId = target
-      if (noteId === NEW) noteId = store.createNote({ title: 'Einkaufsliste' })
+      const created = noteId === NEW
+      if (created) {
+        noteId = store.createNote({ title: 'Einkaufsliste' })
+        forgetNewNote(noteId)
+      }
       // Liste muss auf dem Server existieren, bevor die KI Einträge anlegt
       await flush()
       if (hasPending(noteId)) throw new Error('Die Liste ist noch nicht synchronisiert. Bitte gleich nochmal versuchen.')
       localStorage.setItem(`inboxTarget:${store.workspaceId}`, noteId)
       const res = await sendToInbox(store.workspaceId, noteId, text, image)
       setResult({ ...res, noteId })
-      if (res.added.length)
+      if (res.added.length || created)
         notify(
           store.workspaceId,
-          'added',
+          created ? 'new_list' : 'added',
           res.added.map((a) => a.text),
+          created ? 'Einkaufsliste' : undefined,
         ).catch(() => {})
       setTarget(noteId)
       void store.refresh()

@@ -117,7 +117,7 @@ Einrichten: im SQL-Editor `supabase/migrations/20261215000000_item_images.sql` a
   Ein Vorschlag setzt gleich die Abteilung.
 - **Mengen zusammenführen**: Bringt die Inbox einen Artikel, der schon offen auf der Liste steht, wird die Menge ergänzt
   („2 l“ + „1 l“ → „3 l“, sonst „2 + 1 Packung“).
-- **Push** (Menü → Benachrichtigungen): Edge Function `notify` meldet den anderen Mitgliedern neue Einträge
+- **Push** (Menü → Benachrichtigungen): Edge Function `notify` meldet den anderen Mitgliedern neue Listen (Titel + Einträge, sobald die Liste Inhalt hat), neue Einträge
   (gebündelt nach 1 Minute Ruhe oder wenn die App in den Hintergrund geht) und „Ich bin im Laden“.
 
 ### Einrichten

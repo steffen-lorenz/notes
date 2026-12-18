@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react'
 import { deleteImageFiles } from './images'
 import { offerUndo } from './undo'
 import { normalizeKey } from './normalize'
-import { trackAdded, trackRemoved, trackUpdated } from './push'
+import { trackAdded, trackNoteCreated, trackNoteUpdated, trackRemoved, trackUpdated } from './push'
 import { supabase } from './supabase'
 import { scopeOf, type Category, type Item, type ListType, type Memory, type Note, type NoteKind, type Store } from './types'
 
@@ -362,6 +362,13 @@ export class WorkspaceStore {
     }
     this.notes.set(note.id, note)
     enqueue({ table: 'notes', kind: 'upsert', id: note.id, workspace_id: this.workspaceId, row: note })
+    trackNoteCreated(this.workspaceId, note.id, () => {
+      const n = this.notes.get(note.id)
+      if (!n) return null
+      const type = n.kind === 'custom' && n.list_type_id ? this.listTypes.get(n.list_type_id) : undefined
+      const label = type ? type.name : n.kind === 'checklist' ? 'Checkliste' : 'Einkaufsliste'
+      return { title: n.title, label }
+    })
     texts.forEach((t, idx) => this.insertItem(note.id, t, idx + 1, false))
     this.emit()
     return note.id
@@ -373,6 +380,7 @@ export class WorkspaceStore {
     const next = { ...cur, ...patch, updated_at: now() }
     this.notes.set(id, next)
     enqueue({ table: 'notes', kind: 'upsert', id, workspace_id: this.workspaceId, row: next })
+    if (patch.title !== undefined) trackNoteUpdated(id)
     this.emit()
   }
 
@@ -445,7 +453,7 @@ export class WorkspaceStore {
       updated_at: now(),
     }
     this.items.set(item.id, item)
-    trackAdded(this.workspaceId, item.id, text)
+    trackAdded(this.workspaceId, item.id, text, noteId)
     enqueue({ table: 'items', kind: 'upsert', id: item.id, workspace_id: this.workspaceId, row: item })
     if (emit) this.emit()
     return item.id

@@ -16,7 +16,14 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
-function message(kind: string, who: string, items: string[]) {
+function message(kind: string, who: string, items: string[], title: string) {
+  if (kind === 'new_list') {
+    const body = items.join(', ')
+    return {
+      title: `${who} hat eine neue Liste angelegt: „${title || 'Liste'}“`,
+      body: body ? (body.length > 160 ? body.slice(0, 157) + '…' : body) : 'Noch ohne Einträge',
+    }
+  }
   if (kind === 'shopping') {
     const list = items[0] ? `„${items[0]}“` : 'die Liste'
     return { title: `${who} ist im Laden 🛒`, body: `Fehlt noch was auf ${list}? Jetzt eintragen.` }
@@ -46,7 +53,8 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json()
     const ws = body.workspace_id
-    const kind = body.kind === 'shopping' ? 'shopping' : 'added'
+    const kind = body.kind === 'shopping' || body.kind === 'new_list' ? body.kind : 'added'
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 80) : ''
     const items = (Array.isArray(body.items) ? body.items : [])
       .filter((t: unknown): t is string => typeof t === 'string' && !!t.trim())
       .slice(0, 30)
@@ -71,7 +79,7 @@ Deno.serve(async (req) => {
     if (ids.length === 0) return json({ sent: 0 })
     const { data: subs } = await admin.from('push_subscriptions').select('endpoint, p256dh, auth').in('user_id', ids)
 
-    const payload = JSON.stringify({ ...message(kind, who, items), tag: `${kind}:${ws}`, url: '/' })
+    const payload = JSON.stringify({ ...message(kind, who, items, title), tag: `${kind}:${ws}`, url: '/' })
     let sent = 0
     await Promise.all(
       (subs ?? []).map(async (s) => {
