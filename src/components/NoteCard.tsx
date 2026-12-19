@@ -65,18 +65,14 @@ export function NoteCard({
           </li>
         ))}
       </ul>
-      {(more > 0 || done > 0 || !isShopping(note)) && (
-        <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-2">
-          <span className="flex-1 truncate">
-            {[more > 0 && `+ ${more} weitere`, done > 0 && `${done} erledigt`].filter(Boolean).join(' · ')}
-          </span>
-          {!isShopping(note) && (
-            <span title={listType?.name ?? 'Checkliste'} className="ml-auto text-ink-3">
-              {listType ? <span className="text-sm">{listType.icon}</span> : <Icon name="boxChecked" size={16} />}
-            </span>
-          )}
-        </div>
-      )}
+      <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-2">
+        <span className="flex-1 truncate">
+          {[more > 0 && `+ ${more} weitere`, done > 0 && `${done} erledigt`].filter(Boolean).join(' · ')}
+        </span>
+        <span title={isShopping(note) ? 'Einkaufsliste' : (listType?.name ?? 'Checkliste')} className="ml-auto text-ink-3">
+          {listType ? <span className="text-sm">{listType.icon}</span> : <Icon name={isShopping(note) ? 'cart' : 'boxChecked'} size={16} />}
+        </span>
+      </div>
     </article>
   )
 }
