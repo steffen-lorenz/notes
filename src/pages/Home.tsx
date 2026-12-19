@@ -226,7 +226,7 @@ function Board({
         <IconButton name="personAdd" label="Workspace teilen" onClick={onShare} className="hidden sm:inline-flex" />
       </header>
 
-      <main className="px-3 py-6 sm:px-6">
+      <main className={`px-3 pt-6 sm:px-6 ${view === 'notes' ? 'pb-24' : 'pb-6'}`}>
         {view === 'notes' && <TakeNote onCreate={createList} />}
 
         {!ready ? (
@@ -255,6 +255,18 @@ function Board({
           </div>
         )}
       </main>
+
+      {view === 'notes' && (
+        <button
+          onClick={createList}
+          aria-label="Neue Liste"
+          title="Neue Liste"
+          style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
+          className="fixed right-4 z-30 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-ink shadow-[0_1px_3px_rgba(60,64,67,.3),0_4px_8px_3px_rgba(60,64,67,.15)] active:scale-95 sm:right-6"
+        >
+          <Icon name="add" size={32} />
+        </button>
+      )}
 
       {editing && (
         <NoteEditor
