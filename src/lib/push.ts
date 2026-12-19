@@ -108,9 +108,9 @@ export async function testPush(workspaceId: string) {
 // Neu hinzugefügte Einträge sammeln und gebündelt melden (nach kurzer Ruhepause)
 // ---------------------------------------------------------------------------
 const QUIET_MS = 60_000
-const added = new Map<string, { ws: string; note: string; text: string }>()
+const added = new Map<string, { ws: string; note: string; text: string; name: () => string }>()
 /** Auf diesem Gerät neu angelegte Listen: werden als „neue Liste“ gemeldet, sobald sie Inhalt haben */
-const newNotes = new Map<string, { ws: string; info: () => { title: string; label: string } | null }>()
+const newNotes = new Map<string, { ws: string; name: () => string | null }>()
 let timer: ReturnType<typeof setTimeout> | undefined
 
 function schedule(ms = QUIET_MS) {
@@ -122,31 +122,35 @@ async function sendAdded() {
   if (!navigator.onLine) return schedule()
   // Neue Listen: eine Meldung mit Titel und Einträgen statt einzelner Artikel-Meldungen
   for (const [noteId, n] of newNotes) {
-    const info = n.info()
-    if (!info) {
+    const name = n.name()
+    if (name === null) {
       newNotes.delete(noteId)
       continue
     }
     const texts = [...added.values()].filter((a) => a.note === noteId && a.text.trim()).map((a) => a.text.trim())
-    if (!info.title.trim() && texts.length === 0) continue // noch leer → später
+    if (texts.length === 0 && !hasTitle(noteId)) continue // noch leer → später
     newNotes.delete(noteId)
+    titled.delete(noteId)
     for (const [id, a] of added) if (a.note === noteId) added.delete(id)
     try {
-      await notify(n.ws, 'new_list', texts, info.title.trim() || info.label)
+      await notify(n.ws, 'new_list', texts, name)
     } catch (e) {
       console.warn('Benachrichtigung fehlgeschlagen:', (e as Error).message)
     }
   }
-  const byWs = new Map<string, string[]>()
+  // Pro Liste eine Meldung: „Liste“ – wer hat wie viele Einträge ergänzt
+  const byNote = new Map<string, { ws: string; name: string; texts: string[] }>()
   for (const [id, a] of added) {
     if (newNotes.has(a.note)) continue
     if (!a.text.trim()) continue
-    byWs.set(a.ws, [...(byWs.get(a.ws) ?? []), a.text.trim()])
+    const g = byNote.get(a.note) ?? { ws: a.ws, name: a.name(), texts: [] }
+    g.texts.push(a.text.trim())
+    byNote.set(a.note, g)
     added.delete(id)
   }
-  for (const [ws, texts] of byWs) {
+  for (const { ws, name, texts } of byNote.values()) {
     try {
-      await notify(ws, 'added', texts)
+      await notify(ws, 'added', texts, name)
     } catch (e) {
       console.warn('Benachrichtigung fehlgeschlagen:', (e as Error).message)
     }
@@ -161,8 +165,8 @@ if (typeof document !== 'undefined') {
 }
 
 /** Vom Sync-Store aufgerufen, wenn auf diesem Gerät ein Eintrag entsteht oder sich ändert */
-export function trackAdded(ws: string, id: string, text: string, note: string) {
-  added.set(id, { ws, note, text })
+export function trackAdded(ws: string, id: string, text: string, note: string, name: () => string) {
+  added.set(id, { ws, note, text, name })
   schedule()
 }
 
@@ -177,17 +181,26 @@ export function trackRemoved(id: string) {
   added.delete(id)
 }
 
-/** Neue Liste auf diesem Gerät; info() liefert Titel/Typname oder null, wenn sie wieder gelöscht wurde */
-export function trackNoteCreated(ws: string, noteId: string, info: () => { title: string; label: string } | null) {
-  newNotes.set(noteId, { ws, info })
+/** Neue Liste auf diesem Gerät; name() liefert Titel/Typname oder null, wenn sie wieder gelöscht wurde */
+export function trackNoteCreated(ws: string, noteId: string, name: () => string | null) {
+  newNotes.set(noteId, { ws, name })
+}
+
+/** Titel geändert, seit die Liste angelegt wurde? (dann darf sie auch ohne Einträge gemeldet werden) */
+const titled = new Set<string>()
+function hasTitle(noteId: string) {
+  return titled.has(noteId)
 }
 
 /** Neue Liste wurde schon anders gemeldet (z. B. vom Eingang) */
 export function forgetNewNote(noteId: string) {
   newNotes.delete(noteId)
+  titled.delete(noteId)
 }
 
 /** Titel einer neuen Liste geändert → Ruhepause neu starten */
 export function trackNoteUpdated(noteId: string) {
-  if (newNotes.has(noteId)) schedule()
+  if (!newNotes.has(noteId)) return
+  titled.add(noteId)
+  schedule()
 }

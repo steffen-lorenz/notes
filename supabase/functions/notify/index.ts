@@ -18,21 +18,15 @@ const json = (body: unknown, status = 200) =>
 
 function message(kind: string, who: string, items: string[], title: string) {
   if (kind === 'test') return { title: 'Test-Benachrichtigung 🔔', body: `Von ${who}. Wenn du das liest, kommen Benachrichtigungen an.` }
-  if (kind === 'new_list') {
-    const body = items.join(', ')
-    return {
-      title: `${who} hat eine neue Liste angelegt: „${title || 'Liste'}“`,
-      body: body ? (body.length > 160 ? body.slice(0, 157) + '…' : body) : 'Noch ohne Einträge',
-    }
-  }
+  const name = `„${title || 'Einkaufsliste'}“`
+  if (kind === 'new_list') return { title: `Neue Liste: ${name}`, body: `von ${who}` }
   if (kind === 'shopping') {
     const list = items[0] ? `„${items[0]}“` : 'die Liste'
-    return { title: `${who} ist im Laden 🛒`, body: `Fehlt noch was auf ${list}? Jetzt eintragen.` }
+    return { title: `${who} ist im Laden 🛒`, body: `Fehlt noch was auf ${list}?` }
   }
-  const body = items.join(', ')
   return {
-    title: items.length === 1 ? `${who} hat etwas auf die Liste gesetzt` : `${who} hat ${items.length} Artikel hinzugefügt`,
-    body: body.length > 160 ? body.slice(0, 157) + '…' : body,
+    title: `${name} ergänzt`,
+    body: items.length === 1 ? `von ${who}` : `${items.length} neue Einträge von ${who}`,
   }
 }
 

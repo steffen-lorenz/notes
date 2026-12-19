@@ -362,13 +362,7 @@ export class WorkspaceStore {
     }
     this.notes.set(note.id, note)
     enqueue({ table: 'notes', kind: 'upsert', id: note.id, workspace_id: this.workspaceId, row: note })
-    trackNoteCreated(this.workspaceId, note.id, () => {
-      const n = this.notes.get(note.id)
-      if (!n) return null
-      const type = n.kind === 'custom' && n.list_type_id ? this.listTypes.get(n.list_type_id) : undefined
-      const label = type ? type.name : n.kind === 'checklist' ? 'Checkliste' : 'Einkaufsliste'
-      return { title: n.title, label }
-    })
+    trackNoteCreated(this.workspaceId, note.id, () => (this.notes.has(note.id) ? this.noteName(note.id) : null))
     texts.forEach((t, idx) => this.insertItem(note.id, t, idx + 1, false))
     this.emit()
     return note.id
@@ -437,6 +431,14 @@ export class WorkspaceStore {
   }
 
   /** Liste kopieren: Titel, Farbe, Typ und Einträge (ohne Haken, ohne Bilder); liefert die neue ID */
+  /** Name einer Liste für Benachrichtigungen: Titel, sonst Typname */
+  noteName(id: string) {
+    const n = this.notes.get(id)
+    if (!n) return 'Liste'
+    const type = n.kind === 'custom' && n.list_type_id ? this.listTypes.get(n.list_type_id) : undefined
+    return n.title.trim() || (type ? type.name : n.kind === 'checklist' ? 'Checkliste' : 'Einkaufsliste')
+  }
+
   duplicateNote(id: string) {
     const src = this.notes.get(id)
     if (!src) return null
@@ -467,7 +469,7 @@ export class WorkspaceStore {
       ...extra,
     }
     this.items.set(item.id, item)
-    trackAdded(this.workspaceId, item.id, text, noteId)
+    trackAdded(this.workspaceId, item.id, text, noteId, () => this.noteName(noteId))
     enqueue({ table: 'items', kind: 'upsert', id: item.id, workspace_id: this.workspaceId, row: item })
     if (emit) this.emit()
     return item.id

@@ -81,7 +81,7 @@ export function InboxDialog({
           store.workspaceId,
           created ? 'new_list' : 'added',
           res.added.map((a) => a.text),
-          created ? 'Einkaufsliste' : undefined,
+          store.noteName(noteId),
         ).catch(() => {})
       setTarget(noteId)
       void store.refresh()
