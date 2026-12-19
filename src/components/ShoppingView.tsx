@@ -34,6 +34,7 @@ export function ShoppingView({
   const [lingering, setLingering] = useState<Set<string>>(new Set())
   const [showCart, setShowCart] = useState(false)
   const [told, setTold] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [reached, setReached] = useState(0)
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   useWakeLock()
 
@@ -77,7 +78,8 @@ export function ShoppingView({
   async function tellOthers() {
     setTold('sending')
     try {
-      await notify(store.workspaceId, 'shopping', [note.title || 'Einkaufsliste'])
+      const r = await notify(store.workspaceId, 'shopping', [note.title || 'Einkaufsliste'])
+      setReached(r?.sent ?? 0)
       setTold('sent')
     } catch {
       setTold('error')
@@ -126,15 +128,37 @@ export function ShoppingView({
           <button
             onClick={() => void tellOthers()}
             disabled={told === 'sending'}
-            className="mx-1 mt-2 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-lg border border-black/10 bg-white/60 px-3 py-2.5 text-left text-sm"
+            className="mx-1 mt-2 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-lg border border-black/10 bg-white/60 px-3 py-2.5 text-left text-sm active:bg-black/5 disabled:text-ink-2"
           >
-            <Icon name="bell" size={18} />
+            {told === 'sending' ? (
+              <span
+                aria-hidden
+                className="h-[18px] w-[18px] shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+              />
+            ) : (
+              <Icon name="bell" size={18} />
+            )}
             <span className="flex-1">
-              {told === 'error' ? 'Senden fehlgeschlagen – nochmal versuchen' : 'Bescheid geben: „Ich bin im Laden – fehlt noch was?“'}
+              {told === 'sending'
+                ? 'Wird gesendet …'
+                : told === 'error'
+                  ? 'Senden fehlgeschlagen – nochmal versuchen'
+                  : 'Bescheid geben: „Ich bin im Laden – fehlt noch was?“'}
             </span>
           </button>
         )}
-        {told === 'sent' && <p className="mx-2 mt-2 text-sm text-ink-2">Bescheid gegeben. Neue Einträge erscheinen hier automatisch.</p>}
+        {told === 'sent' && (
+          <p className="mx-2 mt-2 flex items-start gap-2 text-sm text-ink-2">
+            {reached > 0 ? (
+              <>
+                <Icon name="check" size={18} className="shrink-0 text-link" />
+                Bescheid gegeben ({reached} {reached === 1 ? 'Gerät' : 'Geräte'}). Neue Einträge erscheinen hier automatisch.
+              </>
+            ) : (
+              'Gesendet, aber kein anderes Gerät hat Benachrichtigungen aktiviert.'
+            )}
+          </p>
+        )}
 
         {groups.length === 0 && (
           <div className="py-12 text-center">
