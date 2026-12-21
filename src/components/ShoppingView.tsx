@@ -1,15 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { notify } from '../lib/push'
 import type { WorkspaceStore } from '../lib/sync'
 import type { Category, Item, Note, Store } from '../lib/types'
+import { useLinger } from '../lib/useLinger'
 import { Icon, IconButton } from './icons'
 import { ItemImage } from './ItemImage'
 
-const LINGER_MS = 1200
-
 /**
  * Einkaufsmodus: nach Abteilungen des gewählten Ladens sortiert, große Tippflächen,
- * Bildschirm bleibt an. Abgehakte Einträge bleiben kurz stehen, dann rutschen sie in „Im Wagen“.
+ * Bildschirm bleibt an. Abgehakte Einträge bleiben stehen, bis kurz nicht mehr getippt wird, dann rutschen alle zusammen in „Im Wagen“.
  */
 export function ShoppingView({
   note,
@@ -31,17 +30,11 @@ export function ShoppingView({
   store: WorkspaceStore
   onExit: () => void
 }) {
-  const [lingering, setLingering] = useState<Set<string>>(new Set())
+  const { lingering, hold, release, touch } = useLinger()
   const [showCart, setShowCart] = useState(false)
   const [told, setTold] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
   const [reached, setReached] = useState(0)
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   useWakeLock()
-
-  useEffect(() => {
-    const t = timers.current
-    return () => t.forEach(clearTimeout)
-  }, [])
 
   const real = items.filter((i) => i.text.trim())
   const open = real.filter((i) => !i.checked || lingering.has(i.id))
@@ -52,27 +45,8 @@ export function ShoppingView({
   function toggle(item: Item) {
     const checked = !item.checked
     store.updateItem(item.id, { checked })
-    const t = timers.current
-    clearTimeout(t.get(item.id))
-    if (checked) {
-      setLingering((s) => new Set(s).add(item.id))
-      t.set(
-        item.id,
-        setTimeout(() => {
-          setLingering((s) => {
-            const n = new Set(s)
-            n.delete(item.id)
-            return n
-          })
-        }, LINGER_MS),
-      )
-    } else {
-      setLingering((s) => {
-        const n = new Set(s)
-        n.delete(item.id)
-        return n
-      })
-    }
+    if (checked) hold(item.id)
+    else release(item.id)
   }
 
   async function tellOthers() {
@@ -123,7 +97,7 @@ export function ShoppingView({
         <div className="h-full rounded-full bg-link transition-all" style={{ width: `${total ? (doneCount / total) * 100 : 0}%` }} />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 pb-4 pt-1">
+      <div className="flex-1 overflow-y-auto px-2 pb-4 pt-1" onPointerDown={touch}>
         {told !== 'sent' && (
           <button
             onClick={() => void tellOthers()}

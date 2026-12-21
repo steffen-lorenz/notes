@@ -6,6 +6,7 @@ import type { WorkspaceStore } from '../lib/sync'
 import { categoriesIn, isShopping, scopeOf, type Category, type Item, type ListType, type Note, type Store } from '../lib/types'
 import { Icon, IconButton } from './icons'
 import { ItemImage } from './ItemImage'
+import { useLinger } from '../lib/useLinger'
 import { ShoppingView } from './ShoppingView'
 
 const GROUP_KEY = 'groupByCategory'
@@ -50,8 +51,16 @@ export function NoteEditor({
   const [shop, setShop] = useActiveStore(store.workspaceId, stores)
   const categories = shoppingList ? orderCategories(scoped, shop) : scoped
   const choice: string = shoppingList ? 'shopping' : (listType?.id ?? 'checklist')
-  const open = items.filter((i) => !i.checked)
-  const done = items.filter((i) => i.checked)
+  // Abgehakte bleiben kurz stehen, damit beim schnellen Abhaken nichts verrutscht
+  const { lingering, hold, release, touch } = useLinger()
+  const open = items.filter((i) => !i.checked || lingering.has(i.id))
+  const done = items.filter((i) => i.checked && !lingering.has(i.id))
+  function toggle(i: Item) {
+    const checked = !i.checked
+    store.updateItem(i.id, { checked })
+    if (checked) hold(i.id)
+    else release(i.id)
+  }
   const openKeys = new Set(open.map((i) => normalizeKey(i.text)))
 
   useEffect(() => {
@@ -87,6 +96,7 @@ export function NoteEditor({
       onFocused={() => setFocusId(null)}
       onEnter={() => addAfter(i.id)}
       onBackspaceEmpty={() => removeAndFocusPrev(i)}
+      onToggle={() => toggle(i)}
     />
   )
 
@@ -149,7 +159,7 @@ export function NoteEditor({
               />
             </div>
 
-            <div className="flex-1 overflow-y-auto px-2 pb-3">
+            <div className="flex-1 overflow-y-auto px-2 pb-3" onPointerDown={touch}>
               {grouped && shoppingList && stores.length > 0 && (
                 <div className="flex items-center gap-2 px-2 pt-1 text-sm text-ink-2">
                   <span>Reihenfolge:</span>
@@ -199,6 +209,7 @@ export function NoteEditor({
                         onFocused={() => {}}
                         onEnter={() => {}}
                         onBackspaceEmpty={() => store.deleteItem(i.id)}
+                        onToggle={() => toggle(i)}
                       />
                     ))}
                 </div>
@@ -401,6 +412,7 @@ function ItemRow({
   onFocused,
   onEnter,
   onBackspaceEmpty,
+  onToggle,
 }: {
   item: Item
   store: WorkspaceStore
@@ -414,6 +426,7 @@ function ItemRow({
   onFocused: () => void
   onEnter: () => void
   onBackspaceEmpty: () => void
+  onToggle: () => void
 }) {
   const ref = useRef<HTMLInputElement>(null)
   // Lokaler Text, damit Echtzeit-Updates nicht in die laufende Eingabe funken
@@ -446,7 +459,7 @@ function ItemRow({
       <div className="group flex items-center gap-1 rounded focus-within:shadow-[inset_0_-1px_0_rgba(0,0,0,.15),inset_0_1px_0_rgba(0,0,0,.15)]">
         <button
           aria-label={item.checked ? 'Abhaken aufheben' : 'Abhaken'}
-          onClick={() => store.updateItem(item.id, { checked: !item.checked })}
+          onClick={onToggle}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-black/8"
         >
           <Icon name={item.checked ? 'boxChecked' : 'boxEmpty'} size={20} />
