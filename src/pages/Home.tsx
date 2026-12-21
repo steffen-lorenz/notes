@@ -186,6 +186,25 @@ function Board({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId])
 
+  // Nachräumen, falls die Liste nie „geschlossen“ wurde (App weggewischt, vom System beendet,
+  // anderes Gerät mit alter Version): leere Zeilen außerhalb der offenen Liste entfernen –
+  // eigene nach 2 Minuten, die der anderen erst nach 30 Minuten (falls sie gerade tippen).
+  useEffect(() => {
+    if (!ready) return
+    const sweep = () => {
+      const t = Date.now()
+      for (const i of items) {
+        if (i.note_id === editingId || i.text.trim() || i.image_path) continue
+        const mine = !i.created_by || i.created_by === userId
+        const age = t - new Date(i.updated_at).getTime()
+        if (age > (mine ? 2 : 30) * 60_000) store.deleteItem(i.id)
+      }
+    }
+    sweep()
+    const id = setInterval(sweep, 60_000)
+    return () => clearInterval(id)
+  }, [ready, items, editingId, userId, store])
+
   const card = (n: (typeof notes)[number]) => (
     <NoteCard key={n.id} note={n} items={itemsByNote.get(n.id) ?? []} listTypes={listTypes} store={store} onOpen={() => openNote(n.id)} />
   )
