@@ -39,7 +39,7 @@ export function NoteCard({
         label={note.pinned ? 'Loslösen' : 'Anheften'}
         size={20}
         active={note.pinned}
-        className={`absolute right-1 top-1 ${note.pinned ? '' : 'opacity-0 group-hover:opacity-100'}`}
+        className={`absolute right-1 top-1 max-sm:hidden ${note.pinned ? '' : 'opacity-0 group-hover:opacity-100'}`}
         onClick={(e) => {
           e.stopPropagation()
           store.updateNote(note.id, { pinned: !note.pinned })
@@ -50,16 +50,10 @@ export function NoteCard({
       <ul>
         {open.slice(0, PREVIEW).map((i) => (
           <li key={i.id} className="flex items-start gap-0.5 text-sm leading-5">
-            <button
-              aria-label={`${i.text} abhaken`}
-              onClick={(e) => {
-                e.stopPropagation()
-                store.updateItem(i.id, { checked: true })
-              }}
-              className="-ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-black/8"
-            >
+            {/* Nur Anzeige: Abhaken geht im Editor, ein Tipp auf die Karte öffnet immer die Liste */}
+            <span aria-hidden className="-ml-1 flex h-6 w-6 shrink-0 items-center justify-center text-ink-3">
               <Icon name="boxEmpty" size={16} />
-            </button>
+            </span>
             <span className="min-w-0 truncate pt-0.5">{i.text}</span>
             {i.image_path && <Icon name="camera" size={14} className="mt-1 shrink-0 text-ink-3" />}
           </li>
