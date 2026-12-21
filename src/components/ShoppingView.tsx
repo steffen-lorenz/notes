@@ -2,13 +2,12 @@ import { useEffect, useState } from 'react'
 import { notify } from '../lib/push'
 import type { WorkspaceStore } from '../lib/sync'
 import type { Category, Item, Note, Store } from '../lib/types'
-import { useLinger } from '../lib/useLinger'
 import { Icon, IconButton } from './icons'
 import { ItemImage } from './ItemImage'
 
 /**
  * Einkaufsmodus: nach Abteilungen des gewählten Ladens sortiert, große Tippflächen,
- * Bildschirm bleibt an. Abgehakte Einträge bleiben stehen, bis kurz nicht mehr getippt wird, dann rutschen alle zusammen in „Im Wagen“.
+ * Bildschirm bleibt an. Abgehakte Einträge wandern sofort nach „Im Wagen“ (wie in der normalen Liste).
  */
 export function ShoppingView({
   note,
@@ -30,23 +29,19 @@ export function ShoppingView({
   store: WorkspaceStore
   onExit: () => void
 }) {
-  const { lingering, hold, release, touch } = useLinger()
   const [showCart, setShowCart] = useState(false)
   const [told, setTold] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
   const [reached, setReached] = useState(0)
   useWakeLock()
 
   const real = items.filter((i) => i.text.trim())
-  const open = real.filter((i) => !i.checked || lingering.has(i.id))
-  const inCart = real.filter((i) => i.checked && !lingering.has(i.id))
+  const open = real.filter((i) => !i.checked)
+  const inCart = real.filter((i) => i.checked)
   const total = real.length
   const doneCount = real.filter((i) => i.checked).length
 
   function toggle(item: Item) {
-    const checked = !item.checked
-    store.updateItem(item.id, { checked })
-    if (checked) hold(item.id)
-    else release(item.id)
+    store.updateItem(item.id, { checked: !item.checked })
   }
 
   async function tellOthers() {
@@ -97,7 +92,7 @@ export function ShoppingView({
         <div className="h-full rounded-full bg-link transition-all" style={{ width: `${total ? (doneCount / total) * 100 : 0}%` }} />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 pb-4 pt-1" onPointerDown={touch}>
+      <div className="flex-1 overflow-y-auto px-2 pb-4 pt-1">
         {told !== 'sent' && (
           <button
             onClick={() => void tellOthers()}
